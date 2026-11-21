@@ -79,6 +79,22 @@ repeats the half-size decode three times against the committed pixel hash.
 The app's staged camera-scan preview continues to use its existing bounded
 mosaic-binning path.
 
+On LibRaw 0.22.3, two frozen half-size RawPy frames differed again. LibRaw
+[changed its X-Trans half-size interpolation](https://github.com/LibRaw/LibRaw/commit/37ee39561d480845ae3351d3324fc27c14481080)
+to locate missing red and blue samples from the CFA. RawPy's older decoder
+used the first scaled samples with zero red and blue. In a dark corner that
+can select a different column. On the verified X-T5 layout the compatibility
+profile reproduces that historical fill only when the two methods diverge.
+The guard checks the packed dimensions and the 6×6 CFA. The app's regular
+camera-scan pipeline demosaics the CFA and has its own preview downsampling.
+
+The same release benchmark executable reproduced the original five half-size
+pixel hashes and dimensions with installed LibRaw 0.22.3 and archived 0.22.2.
+Both previously failing scans selected column 1 using pixel values and
+column 3 using the CFA. The other three selected column 3 with both methods.
+The phase probe, source hashes and per-frame results are under
+`dist/native-followup-2026-11-20/raw/`.
+
 ## Verification
 
 The full release suite reported 626 tests: 615 passed and 11 opt-in benchmarks

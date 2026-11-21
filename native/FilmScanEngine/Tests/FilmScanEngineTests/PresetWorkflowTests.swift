@@ -75,6 +75,10 @@ struct PresetWorkflowTests {
           id: id, name: "Old", settings: LegacySettings(parameters: ProcessingParameters()))
       ]))
     try data.write(to: store.fileURL)
+    // A missing ID must not migrate the library or create a recovery backup.
+    #expect(try store.deletePreset(id: UUID()).map(\.id) == [id])
+    #expect(try Data(contentsOf: store.fileURL) == data)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
     #expect(try store.deletePreset(id: id).isEmpty)
     let backup = try #require(
       FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)

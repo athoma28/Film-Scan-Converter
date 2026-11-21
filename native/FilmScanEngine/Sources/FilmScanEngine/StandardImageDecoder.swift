@@ -24,13 +24,22 @@ public enum StandardImageDecoder {
   public static func fullResolutionDimensions(_ url: URL) throws -> PixelDimensions {
     try validate(url)
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let dimensions = fullResolutionDimensions(source)
+    else {
+      throw StandardImageDecoderError.unreadableImage
+    }
+    return dimensions
+  }
+
+  private static func fullResolutionDimensions(_ source: CGImageSource) -> PixelDimensions? {
+    guard
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
         as? [CFString: Any],
       let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
       let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
       width > 0, height > 0
     else {
-      throw StandardImageDecoderError.unreadableImage
+      return nil
     }
     let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
     if [5, 6, 7, 8].contains(orientation) {
@@ -40,6 +49,19 @@ public enum StandardImageDecoder {
   }
 
   public static func decodePreview(_ url: URL, maxDimension: Int) throws -> UInt16Image {
+    try preview(url, maxDimension: maxDimension).image
+  }
+
+  public static func decodePreviewWithDimensions(_ url: URL, maxDimension: Int) throws -> (
+    image: UInt16Image, fullResolutionDimensions: PixelDimensions?
+  ) {
+    let decoded = try preview(url, maxDimension: maxDimension)
+    return (decoded.image, fullResolutionDimensions(decoded.source))
+  }
+
+  private static func preview(_ url: URL, maxDimension: Int) throws -> (
+    image: UInt16Image, source: CGImageSource
+  ) {
     try validate(url)
     guard maxDimension > 0 else {
       throw StandardImageDecoderError.invalidPreviewDimension
@@ -58,7 +80,7 @@ public enum StandardImageDecoder {
     else {
       throw StandardImageDecoderError.unreadableImage
     }
-    return try decode(image, sourceURL: url)
+    return (try decode(image, sourceURL: url), source)
   }
 
   private static func validate(_ url: URL) throws {
@@ -147,11 +169,14 @@ public enum StandardImageDecoder {
   private static func decodeMonochrome(_ image: CGImage) throws -> UInt16Image {
     var components = [UInt16](repeating: 0, count: image.width * image.height)
     try draw(image, components: &components, colorSpace: CGColorSpaceCreateDeviceGray())
+    if image.bitsPerComponent <= 8 {
+      for index in components.indices { components[index] &= 0xff00 }
+    }
     return UInt16Image(
       width: image.width,
       height: image.height,
       channels: 1,
-      pixels: pythonScaled(components, sourceBitsPerComponent: image.bitsPerComponent)
+      pixels: components
     )
   }
 
@@ -174,15 +199,17 @@ public enum StandardImageDecoder {
       )
     )
 
-    let scaled = pythonScaled(components, sourceBitsPerComponent: image.bitsPerComponent)
+    // Historical 8-bit inputs map 255 to 65280. Discard the low byte while
+    // packing BGR so a second full-size RGBA array is unnecessary.
+    let mask: UInt16 = image.bitsPerComponent <= 8 ? 0xff00 : .max
     let pixelCount = image.width * image.height
     var pixels = [UInt16](repeating: 0, count: pixelCount * 3)
     for i in 0..<pixelCount {
       let src = i * 4
       let dst = i * 3
-      pixels[dst] = scaled[src + 2]
-      pixels[dst + 1] = scaled[src + 1]
-      pixels[dst + 2] = scaled[src]
+      pixels[dst] = components[src + 2] & mask
+      pixels[dst + 1] = components[src + 1] & mask
+      pixels[dst + 2] = components[src] & mask
     }
     return UInt16Image(width: image.width, height: image.height, channels: 3, pixels: pixels)
   }
@@ -219,16 +246,6 @@ public enum StandardImageDecoder {
     guard created else {
       throw StandardImageDecoderError.cannotCreateBitmapContext
     }
-  }
-
-  private static func pythonScaled(
-    _ components: [UInt16],
-    sourceBitsPerComponent: Int
-  ) -> [UInt16] {
-    guard sourceBitsPerComponent <= 8 else {
-      return components
-    }
-    return components.map { UInt16($0 >> 8) * 256 }
   }
 }
 

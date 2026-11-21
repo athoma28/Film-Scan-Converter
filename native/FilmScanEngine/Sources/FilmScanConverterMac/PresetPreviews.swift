@@ -110,8 +110,17 @@ final class PresetPreviewStore {
   private(set) var lastElapsedMilliseconds: Double?
   private var key: PresetPreviewKey?
   private var generation = 0
+  // A hidden strip can return without redoing all nine CPU renders. Retain
+  // only its completed, bounded display bitmaps, never the decoded source.
+  @ObservationIgnored private var retainedBatch:
+    (
+      key: PresetPreviewKey, batch: PresetPreviewBatch
+    )?
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private let renderer: @Sendable (PresetPreviewRequest) -> PresetPreviewOutcome
+  /// Acknowledges a drained worker after its result has been published or rejected.
+  /// Tests can observe stale completion without estimating main-actor scheduling.
+  @ObservationIgnored var renderCompletionHook: (@MainActor (PresetPreviewKey) -> Void)?
 
   init(
     renderer: @escaping @Sendable (PresetPreviewRequest) -> PresetPreviewOutcome = {
@@ -128,6 +137,13 @@ final class PresetPreviewStore {
     return thumbnails
   }
 
+  /// Closing the roll releases its display pixels while keeping the window's
+  /// budget circuit breaker. Temporary inspector/tool hiding uses update(nil).
+  func clear() {
+    update(nil)
+    retainedBatch = nil
+  }
+
   func update(_ request: PresetPreviewRequest?) {
     guard request?.key != key else { return }
     generation += 1
@@ -137,10 +153,19 @@ final class PresetPreviewStore {
     isRendering = false
     key = request?.key
     guard let request, !disabledForSession else { return }
+    if let retainedBatch, retainedBatch.key == request.key {
+      thumbnails = retainedBatch.batch.thumbnails
+      lastElapsedMilliseconds = retainedBatch.batch.elapsedMilliseconds
+      return
+    }
+    // Source upgrades, framing, calibration and repair changes invalidate the
+    // one retained strip. Slider-only changes already share the same key.
+    retainedBatch = nil
     let revision = generation
     let render = renderer
     isRendering = true
     task = Task { [weak self] in
+      defer { self?.renderCompletionHook?(request.key) }
       let worker = Task.detached(priority: .utility) { render(request) }
       let result = await withTaskCancellationHandler {
         await worker.value
@@ -156,6 +181,7 @@ final class PresetPreviewStore {
         self.generation += 1
         self.task?.cancel()
         self.task = nil
+        self.retainedBatch = nil
         self.thumbnails = []
         self.isRendering = false
         return
@@ -164,6 +190,7 @@ final class PresetPreviewStore {
       self.task = nil
       self.isRendering = false
       if case .completed(let batch) = result {
+        self.retainedBatch = (request.key, batch)
         self.lastElapsedMilliseconds = batch.elapsedMilliseconds
         self.thumbnails = batch.thumbnails
       }

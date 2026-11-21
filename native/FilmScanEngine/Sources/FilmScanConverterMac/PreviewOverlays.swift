@@ -24,7 +24,8 @@ struct StraightenLineOverlay: View {
             let dot = PreviewOverlayGeometry.documentLength(
               PreviewOverlayGeometry.straightenDotScreenLength, magnification: magnification)
             let stroke = PreviewOverlayGeometry.documentLength(
-              PreviewOverlayGeometry.strokeScreenLength, magnification: magnification)
+              PreviewOverlayGeometry.strokeScreenLength, magnification: magnification,
+              minimum: 0.05)
             Circle()
               .fill(Color.yellow)
               .overlay(Circle().stroke(.black.opacity(0.7), lineWidth: stroke))
@@ -35,7 +36,14 @@ struct StraightenLineOverlay: View {
                 path.move(to: startPoint)
                 path.addLine(to: endPoint)
               }
-              .stroke(Color.yellow, style: StrokeStyle(lineWidth: stroke, dash: [6, 4]))
+              .stroke(
+                Color.yellow,
+                style: StrokeStyle(
+                  lineWidth: stroke,
+                  dash: [6, 4].map {
+                    PreviewOverlayGeometry.documentLength(
+                      $0, magnification: magnification, minimum: 0.05)
+                  }))
               Circle()
                 .fill(Color.yellow)
                 .overlay(Circle().stroke(.black.opacity(0.7), lineWidth: stroke))
@@ -48,9 +56,15 @@ struct StraightenLineOverlay: View {
                   .padding(.vertical, 3)
                   .background(.black.opacity(0.7), in: Capsule())
                   .foregroundStyle(.yellow)
+                  .scaleEffect(
+                    PreviewOverlayGeometry.documentLength(
+                      1, magnification: magnification, minimum: 0.001)
+                  )
                   .position(
                     x: (startPoint.x + endPoint.x) / 2,
-                    y: (startPoint.y + endPoint.y) / 2 - 18
+                    y: (startPoint.y + endPoint.y) / 2
+                      - PreviewOverlayGeometry.documentLength(
+                        18, magnification: magnification, minimum: 0.05)
                   )
               }
             }
@@ -165,7 +179,8 @@ struct ManualCropOverlay: View {
       )
       if isActive, imageRect.width > 0, imageRect.height > 0 {
         let stroke = PreviewOverlayGeometry.documentLength(
-          PreviewOverlayGeometry.strokeScreenLength, magnification: magnification)
+          PreviewOverlayGeometry.strokeScreenLength, magnification: magnification,
+          minimum: 0.05)
         let handleSize = PreviewOverlayGeometry.documentLength(
           PreviewOverlayGeometry.cropHandleScreenLength, magnification: magnification)
         let hitPadding = PreviewOverlayGeometry.documentLength(
@@ -195,7 +210,7 @@ struct ManualCropOverlay: View {
 
             if drawStart == nil, let crop {
               ForEach(NormalizedCropRect.Handle.allCases, id: \.rawValue) { handle in
-                cropHandle
+                cropHandle(stroke: stroke)
                   .frame(width: handleSize, height: handleSize)
                   .position(
                     PreviewOverlayGeometry.documentPoint(
@@ -243,11 +258,14 @@ struct ManualCropOverlay: View {
     }
   }
 
-  private var cropHandle: some View {
-    RoundedRectangle(cornerRadius: 2)
+  private func cropHandle(stroke: CGFloat) -> some View {
+    RoundedRectangle(cornerRadius: stroke)
       .fill(.white)
-      .overlay(RoundedRectangle(cornerRadius: 2).stroke(.black.opacity(0.85), lineWidth: 1))
-      .shadow(color: .black.opacity(0.45), radius: 1)
+      .overlay(
+        RoundedRectangle(cornerRadius: stroke)
+          .stroke(.black.opacity(0.85), lineWidth: stroke / 2)
+      )
+      .shadow(color: .black.opacity(0.45), radius: stroke / 2)
   }
 
   private func displayedCropRect(in imageRect: CGRect) -> CGRect? {

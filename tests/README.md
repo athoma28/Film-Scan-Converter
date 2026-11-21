@@ -16,18 +16,87 @@ inventory so changes to a suite do not silently stale its procedure.
 
 ## Native Regression
 
-From the repository root, run with normal macOS graphics access:
+For everyday work, run the broad fast profile from the repository root with
+normal macOS graphics access:
 
 ```sh
-bash native/test-raw-compatibility.sh
+python3 native/run-tests.py
+```
+
+The fast base keeps synthetic pixel/CPU/Metal checks, saved-setting compatibility,
+export collisions, cancellation, Undo/Redo, cache invalidation and injected RAW
+workflow regressions. It excludes only the audited methods in
+[`native/test-scopes.json`](../native/test-scopes.json), not whole files with
+names such as `PerformanceTests`. New unlisted tests run in the base. The runner
+builds once, checks every excluded selector against SwiftPM discovery, and runs
+the selected inventory serially. Renamed/missing selectors, mismatched executed
+counts, a failed process or a missing passing completion summary fail the run.
+
+Add relevant expensive scopes rather than repeating every photographic check
+for every UI edit. Scopes always include the fast base and can be combined:
+
+| Scope | Adds | Use when changing |
+|---|---|---|
+| `fast` (default) | Broad ordinary regressions | Iterating on any change |
+| `ui` | Hosted native windows, numeric entry, curve pointer and workspace interaction | Views, input, layout, observation and app interaction |
+| `raw` | Real RAW decode, navigation, full-resolution hashes and RAW output | Decoder/shim, processing, source/cache/export workflows |
+| `color` | Paired photographic reference comparisons | Color/tone/geometry, profiles, RAW color or reference inputs |
+| `benchmarks` | Existing opt-in measurement methods | The specific performance question being measured; its environment switch is still required |
+| `full` | Entire discovered Swift suite | Broad integration, native test infrastructure changes and release verification |
+
+```sh
+python3 native/run-tests.py --scope ui
+python3 native/run-tests.py --scope raw --scope color --configuration release
+python3 native/run-tests.py --changed-since HEAD --plan
+python3 native/run-tests.py --changed-since HEAD
+python3 native/run-tests.py --scope full --configuration release
+```
+
+`--changed-since` adds conservative scopes from tracked and untracked changes
+relative to the specified commit: view/input changes add UI; app workflows add
+RAW/UI; engine and decoder changes add RAW/color; renderer changes add all three.
+Changed test suites add their declared cohorts. Shared test helpers, fixtures,
+build configuration and unknown native paths add all ordinary cohorts. Inspect
+`--plan` and add explicit scopes when a change crosses those boundaries. The
+mapping is a safety net, not a substitute for judging a change's dependencies.
+
+Each run writes a fresh `dist/native-tests/` directory containing full build/test
+logs and `summary.json` with exact selected/excluded methods, commands, change
+reasons, skips and failures. `--output` selects a fresh destination. Release mode
+is appropriate for timings; `--skip-build` is only for a previously built exact
+source/configuration. Selection reduces execution work, not necessarily compilation.
+
+Check runner selection and failure handling without invoking Swift:
+
+```sh
+python3 -m unittest discover -s native/tests -p 'test_*.py' -v
+```
+
+These tests exercise CLI scope unions, emitted exclusions, serial/coverage flags,
+read-only plans, inventory validation, and false-green completion guards. Their
+mocked subprocess responses complement the real Swift runs; they do not replace them.
+
+`full` does **not** enable performance or photographic/export/roll opt-ins, supply
+private RAW inputs, or run the separate C++/comparator/package gates. Missing RAW
+inputs remain explicit skips, never proof of RAW coverage. Preserve the affected
+acceptance gates and fixture requirements below. The direct comprehensive command
+also remains available:
+
+```sh
 swift test --package-path native/FilmScanEngine --no-parallel
+bash native/test-raw-compatibility.sh
 ```
 
 The C/C++ compatibility checks require LibRaw headers and `pkg-config`, and run
 without RAW files. They guard the X-T5 adapter's geometry/color boundaries and
 compare directional X-Trans homogeneity against independent original-order loops
 at `-O3`, including special floating-point values, partial tiles, and canaries;
-the Swift camera-scan and RawPy fixtures remain the actual pixel authority.
+`IsoSharpenTests.cpp` also compares serial and banded low-ISO sharpening with the
+original double-arithmetic loop, including uneven row bands, untouched borders,
+tiny images, and guarded buffer boundaries. The Swift camera-scan and RawPy
+fixtures remain the actual decoded-pixel authority. `FSC_ISO_WORKERS=1` selects
+serial low-ISO sharpening for production decode diagnostics; it leaves the
+arithmetic and higher-ISO processing unchanged.
 See [RAW upgrade compatibility](../docs/development/raw-decode-compatibility.md).
 
 Use `-c release` for performance comparisons. Default native runs skip opt-in
@@ -35,9 +104,12 @@ benchmarks and the representative roll workflow. RAW-dependent tests explicitly
 skip when their local inputs are unavailable. Latest test counts and platform
 coverage are recorded in [development status](../docs/development/native-macos.md).
 
-The committed native CI workflow runs this regression gate with code coverage
-on macOS 14 and 15, builds the app on both, and checks Swift formatting and
-assembles an unsigned beta on macOS 15. CI does not contain the private RAW
+The committed native CI workflow selects scopes from the PR base or previous push
+with code coverage on macOS 14 and 15, builds the app on both, checks Swift
+formatting and assembles an unsigned beta on macOS 15. A manual workflow run can
+select `full`. Test infrastructure changes select all ordinary cohorts. CI uploads
+the selection and full logs, and checks the selector's own failure/coverage guards.
+CI does not contain the private RAW
 corpus or enable the performance/roll gates. A passing CI run therefore does not
 establish local RAW parity, packaged-app interaction, or current performance.
 
@@ -54,9 +126,9 @@ outside test macros so the supported older toolchain can compile the assertions.
 
 The native numeric-field check requires a visible, active, key test window before
 sending clicks. It restores the previous application activation policy afterward.
-CI runs this check before the complete regression gate so a focus/setup failure
-reports promptly; the full suite still exercises it again. Both steps require
-a passing Swift Testing completion summary as well as a successful exit code.
+It runs once in the `ui`/`full` cohort; CI no longer runs it twice. The runner
+requires a passing Swift Testing completion summary as well as a successful exit
+code. For isolated diagnosis:
 
 ```sh
 swift test --disable-sandbox -c release --package-path native/FilmScanEngine \
@@ -65,36 +137,57 @@ swift test --disable-sandbox -c release --package-path native/FilmScanEngine \
 
 ### Current default coverage
 
-These suites cover the current film-base/look workflow and preview changes;
-they are part of the default run, not opt-in benchmarks:
+`FirstLoadRecipeTests` applies factory recipes, named presets, full clipboard
+corrections, Reset Adjustments, and geometry edits before the initial preview can
+publish. It covers unseen scans,
+pending automatic/preserved looks, deliberately saved Original, density-control
+retention, explicit Original selection, Undo/Redo, persistence, and displayed RGB
+against the same-source CPU result. Run the related workflow checks with:
+
+```sh
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter 'FirstLoadRecipeTests|CorrectionClipboardTests|SelectiveAdjustmentTransferTests|LookRecipeAppTests|LookTransferWorkflowTests|PresetWorkflowTests'
+```
+
+These suites cover the current film-base/look workflow and preview changes.
+Synthetic/workflow checks stay in the fast base; hosted and real-RAW methods
+use the scopes above. They are regressions, distinct from opt-in benchmarks:
 
 | Suites | Contract |
 |---|---|
 | `FilmBaseRecipePreviewTests` | CPU/Metal parity for current bases, all factory recipes across editable bases, public color endpoints, and Original bypass; odd-sized chromatic rasters exercise row padding. Flat density inputs must use the CPU fallback; app-path coverage checks displayed pixels. Unexpected renderer failures fail explicitly. |
 | `LookRecipeTests`, `LookRecipeAppTests` | Factory looks are reproducible public-slider snapshots; applying them needs no decoded image and preserves the film base; save/load and undo retain the same values. |
 | `PhotoAdjustmentParametersTests`, `PhotographicToneTests`, `FocusedToneResponseTests`, `GradingPointControlTests` | New edits use tone version 4, older saved versions retain their response, and factory looks stay on version 2. Focused light ranges and grading-point controls keep their endpoint and parser contracts; the version-3 trial remains an explicit comparison. Saved-number validation includes optional foliage recovery; tone monotonicity covers all 1,024 independent endpoint combinations. |
-| `AdjustmentValueEditingTests`, `AdjustmentValueFieldInteractionTests` | Locale-aware exact input, invalid/nonfinite rejection, range/step constraints, untouched precision, source-safe drafts, keyboard increments, and native field Return/Escape/focus-loss behavior. Native events get separate run-loop opportunities; field-editor ownership and responder resignation are verified. This does not establish rapid native-input acceptance. |
-| `WorkspaceLayoutTests` | Prior panel arrangement restoration, inspector commands, and a hosted minimum-size native window retaining viewport identity, magnification, pan, and inspector width through resize/collapse. |
-| `PresetPreviewTests` | Production thumbnail pixels, immutable sensor analysis, source/local-setting invalidation, stale worker suppression, and all-or-nothing budget fallback. The full-strip timing benchmark is opt-in. |
+| `AdjustmentValueEditingTests`, `AdjustmentValueFieldInteractionTests` | Locale-aware exact input, invalid/nonfinite rejection, range/step constraints, untouched precision, source-safe drafts, keyboard increments, and native field Return/Escape/focus-loss behavior. Hosted checks preserve rounded hidden precision without a commit, allow correction after invalid Return, and reject stale bound values. Native events get separate run-loop opportunities; field-editor ownership and responder resignation are verified. This does not establish rapid native-input acceptance. |
+| `ColorWheelGeometryTests` | Complete production wheel renders at compact and roomy widths check cardinal hue direction, radial saturation, disk size and marker placement. Independent cardinal coordinates supplement marker round trips across sizes/hues/strengths. Center selection preserves hue, and pointer strength stays bounded. |
+| `CurveControlActionTests` | The menu's Reset All action groups available channels into one persisted Undo/Redo step, preserves unrelated settings and unavailable monochrome color curves, and avoids new render submissions when already reset. |
+| `CurveControlGeometryTests`, `CurvePointerInteractionTests` | Input separation, crowded imported knots, grab-offset preservation, and native pointer dispatch through the actual curve editor, including two-sample Undo/Redo and stale-source rejection with both removed and retained point indices. Occupied-column clicks must restore a previously deselected knot's rendered selection emphasis without inserting or moving points. |
+| `WorkspaceLayoutTests`, `InspectorActionLayoutTests` | Prior panel arrangement restoration, inspector commands, and all four inspector pages for one scan and a selected roll in a hosted minimum-size native window; currently hosted viewport state, magnification, pan, inspector width and adaptive export actions. Equivalent view replacement is allowed if it preserves that state. |
+| `PresetPreviewTests` | Complete visible RGB thumbnail comparisons and factory identities, immutable sensor analysis, source/local-setting invalidation, temporary hiding/reveal reuse and roll-close release with render-count and bitmap-identity guards, stale worker suppression acknowledged after the publication decision, and all-or-nothing budget fallback including an obsolete over-budget worker. The full-strip timing benchmark is opt-in. |
 | `PhotoAdjustmentEditingTests` | Public sliders clamp to their advertised ranges, reject nonfinite input before changing parameters or Original comparison, and keep tone-version promotion inside the same undoable gesture. |
 | `AppModelObservationTests` | Preview publication and delayed statistics do not invalidate parameter controls, preview availability, or undo menus. Availability follows loading and deselection; completed gestures still update history observers. |
-| `PresetWorkflowTests` | Version-one preset migration preserves destination film base/framing, backs up the original document before a write, rejects unknown schemas, reports save failures, and avoids redundant renders. Develop reset preserves calibration and geometry. |
+| `InspectorWorkReuseTests` | Hosted section expansion defers hidden controls, reveals their latest values, and lets production clipping-statistics completion update its readout without reconstructing tone controls. |
+| `QuickEditPreviewTests` | Same-turn keyboard/numeric-style gestures publish a quick Fit/detail preview before exact full refinement; repeated edits keep the latest pending request, changed contexts reject obsolete frames, unchanged new gestures preserve refinement, and Close All releases the model. Synthetic injected RAW tiers check exact complete-raster RGB pixels and persisted Undo. |
+| `PresetWorkflowTests` | Version-one preset migration preserves destination film base/framing, backs up the original document before a write, rejects unknown schemas, reports save failures, and avoids redundant renders. Deleting a missing ID preserves legacy bytes without creating a backup. Develop reset preserves calibration and geometry. |
 | `CorrectionClipboardTests` | Clipboard reads are cached by revision, malformed/stale reads invalidate correctly, providers without revisions stay fresh, and failed writes are reported. Valid full paste ends an active gesture with separate undo/persistence; empty or invalid paste preserves coalescing. |
 | `SelectiveAdjustmentTransferTests` | Independent adjustment groups, exposure exclusion, tone-version rules, atomic legacy rejection, matching/empty no-ops, clipboard targets, undo, persistence, and preservation of local framing/calibration/repairs. |
-| `ExportDestinationTests`, `ExportPreparationCancellationTests` | Original-folder defaults, queue snapshots, per-folder reservation and late destination collisions, source preservation, contact sheets, cancellation before the next standard-image decode, completed-output counts, cleanup and retry. |
-| `DustRepairTests`, `DustRepairAppTests` | Deterministic local texture/color healing, frozen automatic donors, complete-mask exclusion including skipped/capped components, bounded work, direct-stroke every-dab applicability with mark/history preservation, conservative component consumption, cancellation ownership, flat-field isolation, CPU routing/cache invalidation, saved/undoable repairs, framing, and reopened synthetic PNG agreement. Real-scan restoration quality remains separate. |
+| `ExportDestinationTests`, `ExportPreparationCancellationTests` | Original-folder defaults, queue snapshots, per-folder reservation and late destination collisions, source preservation, contact sheets, active/pending sidebar state for appended jobs, cancellation before the next standard-image decode, blocked imports and queue additions while draining, completed-output counts, cleanup and retry. |
+| `DustMaskPreviewTests` | Exact previous bitmap bytes and metadata for direct binary packing, including rotated, flipped, straightened, detected/manual/perspective crops, combined framing, narrow images and uniform masks. |
+| `DustRepairTests`, `DustRepairAppTests` | Exact brush-mask bounds and repeated dabs, deterministic local texture/color healing, frozen automatic donors, complete-mask exclusion including skipped/capped components, bounded work, direct-stroke every-dab applicability with mark/history preservation, conservative component consumption, cancellation ownership, flat-field isolation, CPU routing/cache invalidation, saved/undoable repairs, framing, and reopened synthetic PNG agreement. Real-scan restoration quality remains separate. |
 | `AutoFrameAppTests` | Current-source publication, geometry/threshold invalidation, history/source-upgrade rejection, direct cancellation, replacement busy ownership, and preservation of intervening tone edits with separate undo during a held gesture. |
 | `LookTransferWorkflowTests` | Applying a look to selected/all classified scans protects those edits from later roll-hint reclassification; undo/redo restores both the look and classification eligibility. |
-| `PerFileSettingsPersistenceTests` | Coalesced saves, failure/retry, and relaunch behavior; malformed or unsupported settings remain byte-for-byte intact, and recovery preserves other files across subsequent saves. |
+| `PerFileSettingsPersistenceTests` | Coalesced saves, failure/retry with and without new deltas, and relaunch behavior; malformed or unsupported settings remain byte-for-byte intact, and recovery preserves untouched failed settings and edited markers across subsequent saves. |
 | `OpenRollPersistenceTests`, `OpenRollAppTests` | Ordered roll and selection recovery, offline paths, close/reimport with preserved corrections, coalesced latest snapshots, failed-save retry, malformed/unknown-document preservation, and closing guards during export. |
 | `PreviewRetentionTests`, `ViewportRenderingTests` | Completed rasters are reused during navigation/panning; edits, geometry, and flat fields invalidate them; byte limits and memory pressure preserve the selected image. Count/exhausted-byte admission skips unusable lookahead before decoding; foreground loading and cache expansion remain available. Active edits refine back to the complete raster. |
 | `RetainedCanvasPreviewCacheTests`, `RetainedCanvasNavigationTests` | Independent half-size sRGB canvas storage, original-provider release, byte/count LRU, immediate RAW revisit after session eviction, full logical zoom dimensions, lower-tier suppression, edit/Original invalidation, and flat-field/pressure/Close All cleanup. Navigation uses injected deterministic RAW tiers. |
 | `PhotographicConversionTests` | Bounded parallel initial photographic conversion matches serial tiles exactly across inversion branches, tone versions 2–4, and an uneven final scratch band. |
-| `PreviewSessionCacheTests`, `CPUPreparationRetentionTests`, `CPUPreparationDiscardTests`, `CPUPreparationGPUTransitionTests` | The cache owns decoded sources, full/proxy CPU preparation and completed rasters together. Tests cover dynamic geometry bytes, cached reuse, display reservation, speculative rejection, LRU eviction, stale-worker growth, upgrades, pressure/Close All, and incompatible CPU-buffer release on GPU/density transitions without rebuilding matching geometry. |
+| `PreviewSessionCacheTests`, `CPUPreparationRetentionTests`, `CPUPreparationDiscardTests`, `CPUPreparationGPUTransitionTests` | The cache owns decoded sources, full/proxy CPU preparation and completed rasters together. Tests cover dynamic geometry bytes, cached reuse, display reservation, speculative rejection, LRU eviction, stale-worker growth, upgrades, pressure/Close All, selected-raster identity/accounting and subsequent eviction after clearing other entries, and incompatible CPU-buffer release on GPU/density transitions without rebuilding matching geometry. |
 | `AuxiliaryImageWorkTests` | Flat-field decoding runs off the main thread while input proceeds. New loads, Clear, and direct replacement invalidate held results; stale success/failure cannot overwrite the current field or status. Both export paths wait for pending calibration. Clear Crop removes completed and pending dust overlays. |
 | `PreparedProcessingStateTests` | Prepared tone, protected-color, and calibrated-inversion state retains the scalar operation sequence and exact values across saved tone versions, control endpoints, extended values, and serial/parallel pixel buffers. |
+| `ImageGeometryWorkReuseTests` | Fused rotation/flip and frame/aspect padding match independent two-pass pixel oracles across signed turns, narrow and odd/even dimensions, multiple channel counts, minimum borders and padding remainders; framed dimensions agree with the shared geometry contract. Its production timing and physical-memory measurements are opt-in. |
 | `CPUGeometryViewportTests` | Eligible CPU geometry edits correct an overview plus exact visible pixels using immutable sensor analysis. Geometry is reused, unsupported paths retain complete rendering, and gesture release publishes the complete raster with current parameters. |
-| `ExportTests` | Independent synchronous writers overlap within the requested limit; results retain input order. Cancellation during active writes leaves pending jobs unwritten, and mixed success/failure preserves existing destinations and removes staging files. |
+| `ExportTests` | Independent synchronous writers overlap within the requested limit; results retain input order. Cancellation during active writes leaves pending jobs unwritten, including noncontiguous input indices around completed larger jobs, and mixed success/failure preserves existing destinations and removes staging files. Large RGB8/RGB16 packing checks every pixel; LZW verifies exact reopened pixels and compression tags; PNG replacement uses different content and dimensions. |
+| `StillPreviewBenchmarkTests` | Odd-sized all-film renders compare complete RGB output and opaque alpha with CPU. Legacy basic B&W migrated-tone compatibility is distinguished from explicit version-one integer controls, photographic tone, enabled power-law, and calibrated monochrome paths; each checks both parity and whether tone changes pixels. The renderer timing benchmark remains opt-in. |
 | `PreviewStatisticsMemoizationTests`, `PreviewPublicationTests`, `WheelEditingPerformanceTests` | Lazy statistics compute once per raster, cached reads never wait for a running sample, and revisions reject stale diagnostics. Releasing a complete edit refreshes statistics without duplicate correction; each wheel event publishes one combined value and a drag remains one persisted undo step. |
 | `RawDecodeSchedulerTests`, `CPUPreparationPerformanceTests`, `StillPreviewPerformanceTests` | RAW priority/cancellation and bounded concurrency, reusable CPU geometry/analysis, banded pixel equivalence, bounded renderer-analysis caches, and lazy RGBA16 source materialization that happens once with maximum backing reserved before cache admission. Native RAW cancellation/parity cases still require local inputs. |
 | `SampleRawCorpusTests`, `Lucky200PresetTests` | Reference-input hash/metadata errors and the warm-hue/neutral-prior math and migration contracts. Synthetic checks do not establish stock-wide color quality. |
@@ -130,6 +223,14 @@ swift test --disable-sandbox -c release --package-path native/FilmScanEngine --n
   --filter '(^|[.])(ProcessingTests|FilmDyeMixingTests)[./]'
 ```
 
+For geometry pixel equivalence, including the frozen Python fixtures and
+independent two-pass rotation/frame oracles:
+
+```sh
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter 'UInt16ImageTests|ImageGeometryTests|ImageGeometryWorkReuseTests'
+```
+
 Run a focused subset with SwiftPM's `--filter`, for example:
 
 ```sh
@@ -141,8 +242,63 @@ For workspace and numeric-entry regressions, run with normal macOS window access
 
 ```sh
 swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
-  --filter 'WorkspaceLayoutTests|AdjustmentValueEditingTests|AdjustmentValueFieldInteractionTests|AdjustmentSliderTests|PresetPreviewTests'
+  --filter 'WorkspaceLayoutTests|InspectorActionLayoutTests|AdjustmentValueEditingTests|AdjustmentValueFieldInteractionTests|AdjustmentSliderTests|ColorWheelGeometryTests|CurveControlActionTests|CurveControlGeometryTests|CurvePointerInteractionTests|PreviewOverlayGeometryTests|PresetPreviewTests'
 ```
+
+For edit responsiveness and deferred full-resolution refinement:
+
+```sh
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter 'QuickEditPreviewTests|InspectorWorkReuseTests|AppModelObservationTests|PreviewPublicationTests|ViewportRenderingTests|AdjustmentValueFieldInteractionTests|WorkspaceLayoutTests|CurvePointerInteractionTests'
+```
+
+The short-edit tests use injected synthetic RAW tiers and controlled worker
+completion, not timing thresholds or physical keyboard latency. The native-window
+interaction runner below separately measures programmatic continuous edits.
+
+Before each new curve gesture the harness waits for the key window and the
+workspace's foreground process to agree across event-loop turns. Every held
+drag and release must retain focus and complete native dispatch. It releases
+an interrupted mouse sequence before removing its host. To trace input delivery,
+run the hosted UI scope with tracing enabled.
+
+```sh
+FSC_CURVE_POINTER_TRACE=1 python3 native/run-tests.py --scope ui --configuration release
+```
+
+The trace records dispatch completion, window focus and gesture callbacks. Set
+`FSC_CURVE_POINTER_CAPTURE_PATH` to an absolute PNG path for graph captures;
+sibling names distinguish the two- and five-knot destination cases and the
+selected, deselected and reselected marker regions. Neither a
+zero process exit without a Swift completion summary nor inactive-window input
+establishes a passing native interaction check.
+
+Set `FSC_WORKSPACE_LAYOUT_CAPTURE_PATH` to an absolute PNG path to inspect the
+hosted production workspace. The test also writes sibling `.develop.png`,
+`.geometry.png`, `.calibrate.png`, and `.export.png` captures at 980 × 640 points
+with a 345-point inspector. These captures use a synthetic image and do not
+require desktop screen-recording permission.
+The selected 12-scan roll also writes `.roll.develop.png`, `.roll.geometry.png`,
+`.roll.calibrate.png` and `.roll.export.png`, with a custom export folder.
+Set `FSC_WORKSPACE_LAYOUT_APPEARANCE=light` or `dark` to inspect a specific
+appearance; leave it unset to use the test window's inherited appearance.
+
+Curve Input/Output entry uses the shared buffered numeric field with a 0–255
+display, fixed endpoint inputs, and draft cancellation on point/channel changes.
+The wheel checks render the complete production control at its inspector height,
+including the radial fill and marker. Set `FSC_COLOR_WHEEL_CAPTURE_DIRECTORY` to
+an ignored directory to inspect the compact/roomy controls with opposite hues:
+
+```sh
+FSC_COLOR_WHEEL_CAPTURE_DIRECTORY="$PWD/dist/wheel-control-next" \
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine \
+  --no-parallel --filter ColorWheelGeometryTests
+```
+
+These UI renders do not change or validate image-processing color defaults.
+Overlay geometry tests cover the existing
+screen/document conversion; hands-on zoom review checks guide-label and crop-border
+presentation separately.
 
 The optional complete preset-strip benchmark includes five fresh calculations
 per synthetic/RAW cohort, including source preparation and bitmap packing. RAW
@@ -155,6 +311,33 @@ RUN_PRESET_PREVIEW_BENCHMARK=1 \
 PRESET_PREVIEW_BENCHMARK_OUTPUT="$PWD/dist/preset-preview-study/report.json" \
 swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
   --filter PresetPreviewTests
+```
+
+The opt-in UI work-reuse measurement compares repeated production strip renders
+with an exact-key reveal after one completed strip, and the prior brush source
+resampling with current mask-only preparation on a fixed 40 MP synthetic source.
+It retains ten samples per stage and exact output guards. These are preparation
+and store-update timings; decode, overlay display, native input, screen
+presentation and process memory are outside the measured stages:
+
+```sh
+RUN_UI_WORK_REUSE_BENCHMARK=1 \
+UI_WORK_REUSE_BENCHMARK_OUTPUT="$PWD/dist/ui-work-reuse-study/report.json" \
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter UIWorkReusePerformanceTests
+```
+
+The follow-up dust-overlay benchmark compares the previous normalized-image
+preparation and discarded count with direct RGBA packing. Ten alternating-order
+pairs use one fixed 2048 × 1370 synthetic mask in unframed and combined-framing
+configurations, checking every bitmap byte and format after timing. It excludes
+painting, NSImage wrapping, native input, presentation and process memory:
+
+```sh
+RUN_DUST_OVERLAY_BENCHMARK=1 \
+DUST_OVERLAY_BENCHMARK_OUTPUT="$PWD/dist/dust-overlay-study/report.json" \
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter DustMaskPreviewPerformanceTests
 ```
 
 For the adjustment and cache cleanup regressions, including cancellation gates:
@@ -247,6 +430,13 @@ These default suites use temporary stores and copies of committed standard-image
 They cover saved order and primary/multiselection, unavailable source paths,
 correction preservation with fresh undo history, protected unreadable documents,
 latest-snapshot writes and retries, and closing during background work or export.
+The 24-file case holds two thumbnail workers busy, navigates to the last scan,
+verifies its preview and saved selection, then releases the workers and checks
+every thumbnail.
+The fast regression `RetainedCanvasNavigationTests/coalescesInterruptedRawDrafts`
+holds the interrupted-load wait open and checks which RAW files reach the
+decoder. It covers an ordinary cold load, a cached revisit during switching
+and publication of the final selected draft.
 They do not require the private RAW corpus or establish packaged-app interaction.
 
 For the half-size RAW revisit cache and bounded photographic export conversion:
@@ -342,6 +532,69 @@ report their own raw samples and median/p95 summaries; the opt-in renderer
 burst gate also checks a 33 ms p95 target. Read each harness before comparing
 results across workloads or hardware.
 
+The geometry benchmark times production operations on a deterministic
+7728 × 5200 RGB16 source, with one warmup and five samples. Its default cases are
+`rotation1-flip` and `frame-square-2pct`. Each result must match the independent
+original two-pass implementation exactly outside the timer. Run from the
+repository root so `$PWD` expands to an absolute output path before SwiftPM
+changes into the package directory; use a fresh output for each source version:
+
+```sh
+RUN_IMAGE_GEOMETRY_BENCHMARK=1 \
+IMAGE_GEOMETRY_BENCHMARK_OUTPUT="$PWD/dist/image-geometry-study/exact-output.json" \
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter ImageGeometryWorkReuseTests/benchmark
+```
+
+Set `IMAGE_GEOMETRY_CASE` to select one case. Other cases are `rotation2-flip`,
+`rotation3-flip`, `rotation0-flip`, `frame-landscape-2pct`, and the unaffected
+controls `rotation1` and `frame-only-2pct`. The report retains every sample,
+dimensions, complete-output checksums, and optional
+`IMAGE_GEOMETRY_SOURCE_REVISION`, `IMAGE_GEOMETRY_SOURCE_FINGERPRINT`, and
+`IMAGE_GEOMETRY_BINARY_SHA256` provenance. Comparing the same harness on frozen
+baseline and candidate production builds establishes the timing difference;
+the oracle itself is not timed.
+
+Measure physical memory separately, selecting exactly one case in each fresh
+test process. Memory mode omits the retained original-algorithm result, so its
+complete-output checksum must agree with the corresponding exact-output run:
+
+```sh
+RUN_IMAGE_GEOMETRY_BENCHMARK=1 \
+IMAGE_GEOMETRY_CASE=rotation1-flip \
+IMAGE_GEOMETRY_MODE=memory \
+IMAGE_GEOMETRY_BENCHMARK_OUTPUT="$PWD/dist/image-geometry-study/rotation1-flip-memory.json" \
+swift test --disable-sandbox -c release --package-path native/FilmScanEngine --no-parallel \
+  --filter ImageGeometryWorkReuseTests/benchmark
+```
+
+Repeat with `frame-square-2pct` and another output path for the combined frame
+case. Current and lifetime peak physical footprint include the test process,
+source and live output; exact-output mode also retains its oracle. These stage
+measurements exclude RAW decode, color correction, writing, app publication,
+and screen presentation.
+
+For the standalone low-ISO sharpening benchmark, build its production-header
+harness with the same optimization flags as the default C++ correctness gate:
+
+```sh
+mkdir -p "$PWD/dist/iso-sharpen-study"
+clang++ -std=c++14 -O3 -Wall -Wextra -Werror \
+  native/tests/IsoSharpenTests.cpp \
+  -o "$PWD/dist/iso-sharpen-study/iso-sharpen-tests"
+"$PWD/dist/iso-sharpen-study/iso-sharpen-tests" --benchmark 7728 5200 5 8 \
+  > "$PWD/dist/iso-sharpen-study/report.json"
+```
+
+Arguments are width, height, rounds, and requested workers. Each round brackets
+the production candidate with the independent original loop; complete pixels
+and output hashes must agree. Input copies, oracle preparation, comparisons,
+hashing and destruction are outside the timer. The reported physical peak spans
+the whole process and includes source, oracle and output; it does not isolate
+each arm's peak. Use final argument `1` for the standalone serial comparison;
+`FSC_ISO_WORKERS=1` is the separate production decode override. These synthetic
+stage results do not establish complete-export speed or photographic quality.
+
 For the bounded photographic CPU point-correction probe:
 
 ```sh
@@ -379,6 +632,7 @@ ordinary default regressions.
 |---|---|---|
 | `RUN_PERFORMANCE_TESTS=1` | `productionRendererBurstBenchmark` or `CPUPipelineBenchmarkTests` | Synthetic inputs; timing is printed. |
 | `RUN_PREVIEW_ANALYSIS_BENCHMARKS=1` | `PreviewAnalysisPerformanceTests` | Synthetic inputs; optional `PREVIEW_ANALYSIS_CASE` selects a workload. |
+| `RUN_IMAGE_GEOMETRY_BENCHMARK=1` | `ImageGeometryWorkReuseTests/benchmark` | Synthetic 40 MP RGB16 source; optional `IMAGE_GEOMETRY_CASE` selects the operation and `IMAGE_GEOMETRY_BENCHMARK_OUTPUT` saves JSON. Separate `IMAGE_GEOMETRY_MODE=memory` requires one named case per fresh process and omits the retained pixel oracle. |
 | `RUN_NATURAL_BW_LOOKUP_BENCHMARK=1` | `NaturalMonochromeLookupTests` | Synthetic inputs; exact-output and timing checks. |
 | `RUN_EDIT_REPLAY_BENCHMARK=1` | `benchmarkEditingWithPersistence` | Committed PNG plus temporary 640-entry settings store; prints `EDIT_REPLAY`. |
 | `RUN_PREVIEW_STATISTICS_BENCHMARK=1` | `PreviewStatisticsPerformanceTests` | Requires `fuji400-fresh/DSCF2833.RAF`; compares repeated diagnostics with memoized results from the same full preview. Optional `FSC_STATISTICS_BENCHMARK_OUTPUT` saves raw timings and provenance. No images or exports written. |
@@ -688,6 +942,10 @@ JSON parameters, medians, measurements and 900px review images; temporary full
 TIFFs are removed. Use a fresh output per run. Preview-to-export differences from
 one-pass versus three-pass decoding are reported separately, without a false
 pixel-identity assertion across source tiers.
+The same command also tests Temperature at −100 mired and Tint at −1 on Pro
+Image DSCF5800 and Phoenix DSCF3079. Their reports are under `white-balance/`
+in the output directory. The synthetic saturated-ramp regression runs in the
+fast scope with `PhotographicToneTests`.
 
 ### Full-resolution edit scaling
 

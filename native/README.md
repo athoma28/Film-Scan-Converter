@@ -68,10 +68,26 @@ The compatibility path retains the original loop. CIELab, final direction ties,
 averaging, and scratch capacity are unchanged; see the
 [three-RAW JPEG export comparison](../docs/performance/jpeg-three-export-2026-10-10.md).
 
+Low-ISO camera-scan sharpening preserves the original arithmetic and border
+pixels while processing disjoint row bands. Capture original boundary rows
+before any worker writes, and drain all workers before releasing scratch or
+returning the image. Images below 1,048,576 pixels retain the original serial
+loop; larger images use at most eight workers, capped at four when another
+camera-scan decode is active. `FSC_ISO_WORKERS=1` selects the serial diagnostic
+path. High-ISO denoising is unchanged. The C/C++ compatibility gate includes
+an independent original-order sharpening oracle. See the
+[geometry and sharpening comparison](../docs/performance/geometry-iso-work-2026-10-14.md)
+for bounded timing, exact-output and memory evidence.
+
 Selection preparation, preview workers, and export queue execution use named
 helpers for their separate responsibilities. Preserve the existing actor boundaries,
 property publication order, cancellation checkpoints, and release of prepared export
-images when changing those helpers. TIFF, JPEG, and PNG share ImageIO staging,
+images when changing those helpers. Image export jobs own their source, frozen
+destination/options, and timing interval together; initial and appended jobs use
+the same construction path. Contact sheets retain their separate source order.
+Batch writer results occupy request-indexed slots, preserving input order even
+when largest-first workers finish out of order or cancellation leaves gaps.
+TIFF, JPEG, and PNG share ImageIO staging,
 finalization, cleanup, and collision-safe commit; format-specific packing and options
 remain explicit. The custom DNG writer retains its own bounded packing and file path.
 
@@ -80,8 +96,10 @@ remain explicit. The custom DNG writer retains its own bounded packing and file 
 ```sh
 brew install libraw pkg-config
 
+python3 native/run-tests.py
+# Add --scope ui, --scope raw, or --scope color for affected work;
+# use --scope full for broad integration and release verification.
 bash native/test-raw-compatibility.sh
-swift test --package-path native/FilmScanEngine --no-parallel
 swift build --package-path native/FilmScanEngine \
   --product FilmScanConverterMac
 swift run --package-path native/FilmScanEngine FilmScanConverterMac
@@ -355,7 +373,11 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
 - A selected full-sensor RAW retains one 2048px continuous-edit source and GPU
   renderer. Supported active point-control gestures publish that raster at the
   full logical document size; gesture release must queue exact current
-  parameters against the full source. CPU fallbacks use bounded, cached proxy
+  parameters against the full source. Preserve a queued final interactive
+  preview through same-turn keyboard/numeric gesture completion, then refine
+  through the same serial worker. Superseding requests invalidate that deferred
+  refinement, and a new gesture without value changes must not lose it.
+  CPU fallbacks use bounded, cached proxy
   preparation too; 100% detail and export retain their full source.
   Zoomed GPU gestures reuse this proxy for the background overview while the
   visible detail comes from the full source. Only the completed full-source
@@ -387,13 +409,34 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
 - Keep the native inspector resizable and independently collapsible. The workspace
   shortcut hides both side panels and restores their prior arrangement; layout
   changes retain the native preview viewport and its zoom/pan state.
+  Inspector headers, pages, and Develop sections observe their own dependencies;
+  clipping-statistics publication must not rebuild unrelated adjustment controls.
+  Collapsed inspector sections defer constructing their controls until expanded.
+  Tool actions must retain readable titles at the minimum inspector width;
+  background actions keep their title and icon slot while showing progress.
+  Export, destination, queue, and contact-sheet action rows wrap vertically when
+  their complete titles need more space. Full source paths remain available in
+  sidebar and inspector filename help.
 - Numeric adjustment drafts commit finite locale-aware values within the existing
   slider range/step, once per accepted edit. Escape cancels; an unchanged rounded
   display preserves hidden precision. Reject a late commit after the selected
-  source or underlying value changes. Grading level fields share this contract.
+  source or underlying value changes. Grading level and curve Input/Output fields
+  share this contract. Curve values display 0–255; endpoint inputs remain fixed,
+  and changing the selected point or channel discards its unfinished draft.
+  New curve points retain at least 1/255 input separation; an occupied input
+  column selects its existing point. Point drags preserve the initial grab
+  offset and reject continuation on another source or channel. Crowded imported
+  knots keep their input when no valid editing interval remains.
+- The grading wheel's hue ring and pointer both advance counterclockwise, with
+  red at zero degrees on the right. Pointer strength uses the displayed marker's
+  travel radius, so clicking that marker preserves its value. Choosing the center
+  or resetting strength retains the remembered hue. Accessibility adjustments
+  change strength and expose separate hue/reset actions.
 - Keep the still image, dust mask/repair, and crop/straighten/perspective editors in
   one native viewport transform. Original comparison must preserve its pan and
   magnification, and selection changes must return to a predictable Fit state.
+  Crop handles and borders, and straighten dots, dashes, and axis labels retain
+  their screen size as the preview zooms.
 - Define 100% against the pixels in the current preview, which become sensor
   pixels after the full-res upgrade, not the three-pass export source. Do not
   label inspect versus full-res on the canvas; keep the embedded-JPEG warning
@@ -405,6 +448,12 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   `LookRecipeTests`, `LookRecipeAppTests`, and `PresetWorkflowTests`.
   A look copied onto an uninitialized destination persists as a pending look;
   first decode resolves its film base before applying the copied controls.
+  Applying a factory look, named preset, or full correction paste to the selected
+  scan while its first preview loads follows the same rule, including Cast
+  Cleanup and Color Separation. Reset Adjustments also preserves initialization.
+  An unseen selected scan starts with automatic initialization pending; early
+  rotation, flip, and detection-threshold edits retain that marker and survive
+  classification. An explicit Film Base choice clears it.
   Intentionally saved Original frames keep Original. Preview, export, contact
   sheets, Undo/Redo, and relaunch must preserve that distinction.
 - Factory preset thumbnails use the production CPU engine, existing decoded
@@ -413,19 +462,32 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   only below the 500 ms calculation budget. Cancel stale generations and suppress
   the strip for that window session after an over-budget result. Invalidation
   follows source/calibration/framing, not controls replaced by every recipe.
+  Retain one completed strip of bounded display bitmaps through temporary hiding;
+  revealing the same source/settings key reuses it synchronously. A relevant
+  source/settings change, Close All Scans, or the budget circuit breaker discards
+  that strip. Closing scans preserves the window-session budget circuit breaker.
 - New neutral edits use photographic tone version 4. Highlights/Shadows affect
   broad regions, Whites/Blacks focus on the respective ends without moving black
   or white, and the grading Shadow Floor/Midtone Level/Highlight Ceiling controls
   independently change output levels. Built-in looks remain pinned to version 2
-  to preserve their starting appearance; saved versions 1–3 retain their rendering
+  to preserve their tone response; saved versions 1–3 retain their tone curves
   until edited or explicitly upgraded. Editing a version 2/3 Highlights, Shadows,
   Whites, Blacks, or grading level promotes it to version 4 in the same undo step.
   Version 1 retains its explicit, undoable upgrade and decoded paper response.
+  For basic monochrome inversion with version-one migrated semantic tone,
+  GPU previews reproduce the single-channel CPU/export tone bypass. Explicit
+  version-one integer controls, photographic tone, enabled power-law and
+  calibrated monochrome retain their separate active tone paths.
   The [original tone contract](../docs/development/photographic-tone-controls-2026-09-22.md)
   and [ordinary-response study](../docs/development/slider-response-study-2026-09-24.md)
   record earlier behavior and validation. Version 2 density analysis uses the
   immutable 256px sensor frame so manual crops stay GPU eligible and do not
   remeter color. Older builds reject saved version-4 edits.
+- For photographic tone versions 2–4, limit the Temperature/Tint shift using
+  the distance to zero in each decreasing linear sRGB channel. Ease the shift
+  through the final tenth of that distance before display encoding. Apply the
+  same limit to CPU renders and Metal previews, including saved looks with
+  active white balance. A neutral white balance bypasses this calculation.
 - Correction clipboard and named-preset writes use schema version 2. Version 1
   documents migrate to public-control recipes; legacy inversion/calibration is
   not transferred. The first mutation of a version 1 preset library backs up its
@@ -442,7 +504,9 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   still need held-out evidence before promotion.
 - Keep edit history session-local and isolated by standardized source path.
   Coalesce an ordinary slider, curve, color-wheel, or perspective drag into one
-  history entry. Successful async framing/repair completion records its own entry
+  history entry. Reset All Channels restores the available curves in one undo
+  step, preserving unavailable color-channel curves in monochrome mode.
+  Successful async framing/repair completion records its own entry
   and rebases an active gesture; continued samples form a later entry. A valid
   full-settings paste ends the active gesture before recording the paste; empty
   or invalid clipboard commands leave it intact. Persist the restored current
@@ -451,6 +515,9 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   remain reversible without resetting film base, calibration, crop, or orientation.
 - Persist the open roll separately in schema-1 `OpenRoll.json`: ordered,
   standardized source paths, primary selection, and sidebar multiselection.
+  Reuse the ordered paths and their membership across selection-only changes.
+  Sidebar rows and repeated-capture analysis share two thumbnail workers.
+  Look up proposed stacks by member when drawing rows and navigating.
   Retain unavailable paths so disconnected drives do not erase the roll.
   Coalesce snapshots, write off the main thread, and flush both roll and correction
   saves before normal quit. Validate the existing roll document before every
@@ -476,6 +543,12 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   previews with repairs use the shared CPU stage; Original comparison omits
   repairs. Persist repairs and undo each completed brush stroke; temporary
   candidate masks have no processing effect until explicitly repaired.
+  Brush masks use the rounded 2048px source bounds without resampling RGB pixels;
+  later dabs reuse the existing mask. Dust detection prepares its bounded source
+  on the detached worker and checks cancellation before and after preparation.
+  Dust overlay bitmaps preserve the existing geometry and nonzero-mask threshold,
+  packing directly to RGBA without a temporary normalized UInt16 image. Brush
+  refreshes do not count marked pixels; detection computes its status count once.
   Direct Heal checks its proposed stroke on a worker before saving or erasing
   marked pixels. Every interpolated dab must have a usable donor; incomplete
   paths leave marks and history intact. One-point automatic brush stamps also
@@ -530,6 +603,11 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   flip. Apply the simple normalized canvas crop after that expanded rotation.
   Preview, full-resolution dimension prediction, flat field, dust overlay, and
   export must preserve this geometry order.
+- Combined quarter-turn/flip operations map directly into one output buffer.
+  Frame and aspect padding likewise copy once into the final white canvas.
+  Preserve the flip in rotated output coordinates, the minimum one-pixel frame
+  when an aspect ratio is present, original truncation, and bottom/right
+  placement of odd padding. Predicted and rendered dimensions must agree.
 - The Metal path supports manual crops with the CPU's outward whole-pixel
   bounds after quarter turns and flip. Darkroom/power-law cases whose analysis
   depends on cropped pixels and exact Original/crop-only packing remain CPU
@@ -546,6 +624,10 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
 - Schedule draft/detail/full RAW and export decoding through the shared priority
   queue. Propagate cancellation into safe native decoder boundaries. ImageIO
   calls remain synchronous.
+  When an uncached RAW selection interrupts an unfinished initial load, wait
+  45 ms before submitting its draft so further navigation can cancel the
+  request before opening the file. Ordinary first loads and cached sessions
+  bypass the wait.
 - Keep full-resolution RAW export one-file-at-a-time. Retain the selected
   file's last three-pass decode for settings-only re-export; drop it on
   selection change. Do not prefetch file N+1 or keep a roll-sized decode cache.
@@ -558,6 +640,9 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   before preparing another batched request and between decode, correction,
   geometry, and write stages. Synchronous native work drains before completion;
   cancellation status counts committed files rather than attempted queue items.
+  A cancelling export exposes its draining state, rejects queue additions, and
+  disables repeated cancellation. Import menu, toolbar, and panel entry points
+  stay unavailable until export finishes, including while cancellation drains.
 - Preserve PNG's staged commit, collision-safe naming, and destination cleanup
   on export failure for every format.
   App image exports must also preserve a file created at a reserved destination

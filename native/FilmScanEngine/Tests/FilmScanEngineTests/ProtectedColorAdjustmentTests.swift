@@ -75,6 +75,30 @@ struct ProtectedColorAdjustmentTests {
     #expect(tintRelativeChroma > 0.25)
   }
 
+  @Test("White balance rolls off near display black and keeps its ordinary response elsewhere")
+  func whiteBalanceShadowHeadroom() {
+    let input = FilmNegativeProcessing.linearSRGBToRec2020(red: 0.02, green: 0.35, blue: 0.1)
+    let bgr = [input.blue, input.green, input.red]
+    let image = RenderReadyLinearImage(width: 1, height: 1, pixels: bgr)
+    var previousRed = 0.02
+    for amount in [-25.0, -50, -75, -100] {
+      let adjusted = image.applyingProtectedColorAdjustments(.init(temperatureShiftMired: amount))
+      let rgb = FilmNegativeProcessing.linearRec2020ToSRGB(
+        red: adjusted.pixels[2], green: adjusted.pixels[1], blue: adjusted.pixels[0])
+      #expect(rgb.red > 0 && rgb.red < previousRed)
+      #expect(rgb.blue > 0.1)
+      #expect(abs(luminance(adjusted.pixels) - luminance(bgr)) < 1e-12)
+      previousRed = rgb.red
+    }
+
+    let gray = RenderReadyLinearImage(width: 1, height: 1, pixels: [0.18, 0.18, 0.18])
+    let moderate = gray.applyingProtectedColorAdjustments(
+      .init(temperatureShiftMired: 35, tint: -0.3))
+    let original = gray.applyingProtectedColorAdjustments(
+      .init(schemaVersion: 1, temperatureShiftMired: 35, tint: -0.3))
+    #expect(moderate.pixels == original.pixels)
+  }
+
   @Test("Highlight protection attenuates color shifts above display white")
   func highlightProtectionAttenuatesAdjustments() {
     let image = RenderReadyLinearImage(

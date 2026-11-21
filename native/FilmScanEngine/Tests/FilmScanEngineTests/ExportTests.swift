@@ -118,8 +118,12 @@ struct ExportTests {
     #expect(FileManager.default.fileExists(atPath: url.path))
 
     let imported = try StandardImageDecoder.decode(url)
-    #expect(imported.width == original.width)
-    #expect(imported.height == original.height)
+    #expect(imported == original)
+    let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+    let properties = try #require(
+      CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+    #expect((tiff[kCGImagePropertyTIFFCompression] as? NSNumber)?.intValue == 5)
   }
 
   @Test func exportUsesCompact16BitRGBComponentLayout() throws {
@@ -178,7 +182,6 @@ struct ExportTests {
     let params = ExportParameters(format: .png)
     let url = tempDir.appendingPathComponent("test.png")
     try original.write(to: url, format: .png, parameters: params)
-    try original.write(to: url, format: .png, parameters: params)
     #expect(FileManager.default.fileExists(atPath: url.path))
 
     let imported = try StandardImageDecoder.decode(url)
@@ -187,6 +190,13 @@ struct ExportTests {
     #expect(imported.channels == 3)
     #expect(imported == original)
     _ = try requireSRGBImage(at: url)
+
+    // A second write must replace the existing pixels, not merely return success.
+    let replacement = makeTestImage(width: 7, height: 5).inverted()
+    try replacement.write(to: url, format: .png, parameters: params)
+    #expect(try StandardImageDecoder.decode(url) == replacement)
+    _ = try requireSRGBImage(at: url)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: tempDir.path) == ["test.png"])
   }
 
   @Test(arguments: [(1, 1), (1, 257), (257, 1), (513, 257)])
@@ -255,24 +265,34 @@ struct ExportTests {
       width: width, height: height, channels: 3, pixels: pixels)
     let rgb16 = try #require(image.rgb16Data())
     let rgb8 = try #require(image.rgb8Data())
+    try #require(rgb16.count == pixelCount * 3 * 2)
+    try #require(rgb8.count == pixelCount * 3)
 
     rgb16.withUnsafeBytes { rawBytes in
       let components = rawBytes.bindMemory(to: UInt16.self)
-      for pixelIndex in [0, pixelCount / 8, pixelCount / 2, pixelCount - 1] {
+      // Check the entire image, including both sides of every worker boundary.
+      // Report only the first mismatch rather than millions of scalar assertions.
+      let firstMismatch = (0..<pixelCount).first { pixelIndex in
         let component = pixelIndex * 3
-        #expect(components[component] == pixels[component + 2])
-        #expect(components[component + 1] == pixels[component + 1])
-        #expect(components[component + 2] == pixels[component])
+        return components[component] != pixels[component + 2]
+          || components[component + 1] != pixels[component + 1]
+          || components[component + 2] != pixels[component]
       }
+      #expect(
+        firstMismatch == nil,
+        "16-bit RGB packing mismatch at pixel \(String(describing: firstMismatch))")
     }
     rgb8.withUnsafeBytes { rawBytes in
       let components = rawBytes.bindMemory(to: UInt8.self)
-      for pixelIndex in [0, pixelCount / 8, pixelCount / 2, pixelCount - 1] {
+      let firstMismatch = (0..<pixelCount).first { pixelIndex in
         let component = pixelIndex * 3
-        #expect(components[component] == UInt8(truncatingIfNeeded: pixels[component + 2] >> 8))
-        #expect(components[component + 1] == UInt8(truncatingIfNeeded: pixels[component + 1] >> 8))
-        #expect(components[component + 2] == UInt8(truncatingIfNeeded: pixels[component] >> 8))
+        return components[component] != UInt8(pixels[component + 2] / 256)
+          || components[component + 1] != UInt8(pixels[component + 1] / 256)
+          || components[component + 2] != UInt8(pixels[component] / 256)
       }
+      #expect(
+        firstMismatch == nil,
+        "8-bit RGB packing mismatch at pixel \(String(describing: firstMismatch))")
     }
   }
 
@@ -472,11 +492,14 @@ struct ExportTests {
   func cancellingActiveWritersLeavesPendingJobsUnwritten() async throws {
     defer { try? FileManager.default.removeItem(at: tempDir) }
     let parameters = ExportParameters(format: .tiff)
+    // Largest-first scheduling starts indices 1 and 3, leaving cancellation
+    // gaps on both sides of successful results in the requested order.
+    let widths = [40, 64, 32, 56]
     let requests = (0..<4).map { index in
       ExportManager.ExportRequest(
         sourceURL: tempDir.appendingPathComponent("source_\(index).tiff"),
         destinationURL: tempDir.appendingPathComponent("cancel_active_\(index).tiff"),
-        image: makeTestImage(), parameters: parameters)
+        image: makeTestImage(width: widths[index], height: 32), parameters: parameters)
     }
     let probe = ExportWriterProbe(waitsForRelease: true)
     defer { probe.release() }
@@ -504,6 +527,8 @@ struct ExportTests {
         .init(completed: 4, total: 4, succeeded: false),
       ])
     #expect(results.map(\.sourceURL) == requests.map(\.sourceURL))
+    #expect(results.map(\.destinationURL) == requests.map(\.destinationURL))
+    #expect(results.map(\.isSuccess) == [false, true, false, true])
     #expect(results.filter(\.isSuccess).count == 2)
     #expect(
       results.filter {

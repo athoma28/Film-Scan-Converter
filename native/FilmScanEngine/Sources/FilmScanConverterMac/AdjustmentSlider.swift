@@ -84,6 +84,7 @@ struct AdjustmentSlider: View {
         .buttonStyle(.plain)
         .foregroundStyle(isAtNeutral ? .tertiary : .secondary)
         .disabled(isAtNeutral)
+        .accessibilityLabel("Reset \(title)")
         .help("Reset \(title)")
       }
       slider

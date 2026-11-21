@@ -8,6 +8,36 @@ import Testing
 @Suite("Dust repair app workflow", .serialized)
 @MainActor
 struct DustRepairAppTests {
+  @Test(
+    "Empty brush masks match resampled source dimensions and preserve repeated dabs",
+    arguments: [
+      PixelDimensions(width: 4_097, height: 1_031),
+      PixelDimensions(width: 1_031, height: 4_097),
+      PixelDimensions(width: 321, height: 127),
+      PixelDimensions(width: 2_048, height: 13),
+      PixelDimensions(width: 4_097, height: 1),
+    ])
+  func emptyMaskMatchesPreviousPreparation(dimensions: PixelDimensions) {
+    let source = UInt16Image(
+      width: dimensions.width, height: dimensions.height, channels: 3,
+      pixels: [UInt16](repeating: 30_000, count: dimensions.width * dimensions.height * 3))
+    // Keep the old production resampling as the oracle for odd aspect ratios,
+    // small sources and the one-pixel floor; its pixels never belong to the mask.
+    let previous = source.resizedToFit(maxDimension: AppModel.dustMaskMaxDimension)
+    var expected = UInt16Image(
+      width: previous.width, height: previous.height, channels: 1,
+      pixels: [UInt16](repeating: 0, count: previous.width * previous.height))
+    var actual = AppModel.makeEmptyDustMask(for: source)
+    #expect(actual == expected)
+    for (point, erasing) in [
+      (SIMD2(0.25, 0.5), false), (SIMD2(0.75, 0.5), false), (SIMD2(0.25, 0.5), true),
+    ] {
+      actual = DustMaskEditing.painting(actual, points: [point], radius: 0.02, erasing: erasing)
+      expected = DustMaskEditing.painting(expected, points: [point], radius: 0.02, erasing: erasing)
+      #expect(actual == expected)
+    }
+  }
+
   @Test("Mask editing changes candidates without changing the scan or its corrections")
   func editableMaskIsSeparateFromRepair() async throws {
     let fixture = try Fixture()

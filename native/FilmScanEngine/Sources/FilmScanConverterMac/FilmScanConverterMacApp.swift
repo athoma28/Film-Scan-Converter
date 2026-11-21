@@ -108,6 +108,7 @@ struct FilmScanConverterMacApp: App {
           model.showImportPanel()
         }
         .keyboardShortcut("o")
+        .disabled(model.isExporting)
 
         Button("Close All Scans") {
           model.closeAllScans()

@@ -9,6 +9,15 @@ enum CurveChannel: String, CaseIterable, Identifiable {
 
   var id: String { rawValue }
 
+  var accessibilityName: String {
+    switch self {
+    case .rgb: "RGB"
+    case .red: "Red"
+    case .green: "Green"
+    case .blue: "Blue"
+    }
+  }
+
   var color: Color {
     switch self {
     case .rgb: .white
@@ -25,9 +34,16 @@ struct IntegratedCurvesView: View {
   @State private var selectedChannel: CurveChannel = .rgb
   @State private var selectedPointIndex: Int? = nil
   @State private var isDraggingPoint = false
+  @State private var pointDrag: CurvePointDrag?
+  @Namespace private var graphCoordinateSpace
 
   private var availableChannels: [CurveChannel] {
     model.parameters.filmType.supportsColorCorrections ? CurveChannel.allCases : [.rgb]
+  }
+
+  private func channelName(_ channel: CurveChannel) -> String {
+    channel == .rgb && !model.parameters.filmType.supportsColorCorrections
+      ? "Tone" : channel.accessibilityName
   }
 
   private let pointRadius: CGFloat = 5
@@ -65,6 +81,7 @@ struct IntegratedCurvesView: View {
           controlPoints(drawRect: drawRect)
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
+        .coordinateSpace(name: graphCoordinateSpace)
         .contentShape(Rectangle())
         .gesture(
           DragGesture(minimumDistance: 0)
@@ -76,6 +93,10 @@ struct IntegratedCurvesView: View {
             }
         )
       }
+      .id(
+        CurveGraphIdentity(
+          source: model.selection?.standardizedFileURL.path, channel: selectedChannel)
+      )
       .aspectRatio(1, contentMode: .fit)
       .clipShape(RoundedRectangle(cornerRadius: 5))
       .overlay(
@@ -97,7 +118,7 @@ struct IntegratedCurvesView: View {
             }
           }
           Button(role: .destructive) {
-            for channel in availableChannels { resetChannel(channel) }
+            Self.resetAllChannels(in: model, editingGestureAction: editingGestureAction)
             selectedChannel = .rgb
             selectedPointIndex = nil
           } label: {
@@ -111,6 +132,8 @@ struct IntegratedCurvesView: View {
         .foregroundStyle(.secondary)
         .menuIndicator(.hidden)
         .frame(width: 26, height: 24)
+        .help("Reset curves")
+        .accessibilityLabel("Reset curves")
       }
 
       presetButtonsRow
@@ -121,6 +144,12 @@ struct IntegratedCurvesView: View {
         selectedPointIndex = nil
       }
     }
+    .onChange(of: model.selection) {
+      finishPointDrag()
+      selectedPointIndex = nil
+    }
+    .onChange(of: selectedChannel) { finishPointDrag() }
+    .onDisappear { finishPointDrag() }
   }
 
   private var channelPicker: some View {
@@ -144,10 +173,14 @@ struct IntegratedCurvesView: View {
               ? channel.color.opacity(channel == .rgb ? 0.25 : 0.45)
               : Color.clear
           )
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(channelName(channel)) curve channel")
+        .accessibilityAddTraits(selectedChannel == channel ? .isSelected : [])
       }
     }
+    .clipShape(RoundedRectangle(cornerRadius: 6))
     .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.13)))
     .overlay(
       RoundedRectangle(cornerRadius: 6)
@@ -184,7 +217,7 @@ struct IntegratedCurvesView: View {
   }
 
   private func curvePath(drawRect: CGRect) -> some View {
-    let sorted = currentControlPoints.sorted { $0.input < $1.input }
+    let sorted = currentControlPoints
 
     return Path { path in
       guard sorted.count >= 2 else { return }
@@ -214,10 +247,9 @@ struct IntegratedCurvesView: View {
 
   private func controlPoints(drawRect: CGRect) -> some View {
     let points = currentControlPoints
-    let sorted = points.enumerated().sorted { $0.element.input < $1.element.input }
     let toView = makeViewTransform(drawRect: drawRect)
 
-    return ForEach(Array(sorted), id: \.offset) { originalIndex, point in
+    return ForEach(Array(points.enumerated()), id: \.offset) { originalIndex, point in
       let viewPt = toView(CGPoint(x: point.input, y: point.output))
       let isEndpoint = abs(point.input) < 0.001 || abs(point.input - 1.0) < 0.001
       let isSelected = selectedPointIndex == originalIndex
@@ -236,23 +268,55 @@ struct IntegratedCurvesView: View {
           .fill(isEndpoint ? Color.white : Color(white: 0.25))
       }
       .frame(width: size, height: size)
+      .padding(5)
+      .contentShape(Circle())
       .shadow(color: .black.opacity(0.35), radius: 1, x: 0, y: 0.5)
       .position(viewPt)
       .gesture(
-        DragGesture(minimumDistance: 1)
+        DragGesture(minimumDistance: 1, coordinateSpace: .named(graphCoordinateSpace))
           .onChanged { value in
-            editingGestureAction("\(selectedChannel.rawValue) Curve", true)
+            if pointDrag == nil {
+              pointDrag = CurvePointDrag(
+                point: point, index: originalIndex, channel: selectedChannel,
+                source: model.selection?.standardizedFileURL.path)
+              editingGestureAction("\(selectedChannel.rawValue) Curve", true)
+            }
             isDraggingPoint = true
             selectedPointIndex = originalIndex
             handlePointDrag(value: value, pointIndex: originalIndex, drawRect: drawRect)
           }
-          .onEnded { _ in
-            editingGestureAction("\(selectedChannel.rawValue) Curve", false)
-            isDraggingPoint = false
-          }
+          .onEnded { _ in finishPointDrag() }
       )
       .onTapGesture(count: 2) { deletePoint(at: originalIndex) }
       .onTapGesture(count: 1) { selectedPointIndex = originalIndex }
+      .help(isEndpoint ? "Drag to change output." : "Drag to adjust. Double-click to remove.")
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(channelName(selectedChannel)) curve point")
+      .accessibilityValue(
+        "Input \(Int((point.input * 255).rounded())), output \(Int((point.output * 255).rounded()))"
+      )
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+      .accessibilityAction { selectedPointIndex = originalIndex }
+      .accessibilityAdjustableAction { direction in
+        let amount: Double
+        switch direction {
+        case .increment: amount = 1.0 / 255
+        case .decrement: amount = -1.0 / 255
+        @unknown default: return
+        }
+        selectedPointIndex = originalIndex
+        updatePointOutput(at: originalIndex, value: point.output + amount)
+      }
+      .accessibilityActions {
+        if !isEndpoint {
+          Button("Remove point") { deletePoint(at: originalIndex) }
+        }
+      }
+      .accessibilityHint(
+        isEndpoint
+          ? "Select to edit output. Adjust to change output by one."
+          : "Select to edit input and output. Adjust to change output by one.")
     }
   }
 
@@ -264,19 +328,23 @@ struct IntegratedCurvesView: View {
       HStack(spacing: 6) {
         labeledField(
           "In",
+          title: "Input",
           value: Binding(
-            get: { Int((pt.input * 255).rounded()) },
-            set: { updatePointInput(at: idx, value: Double($0) / 255.0) }
-          )
+            get: { pt.input * 255 },
+            set: { updatePointInput(at: idx, value: $0 / 255.0) }
+          ),
+          isEditable: idx > 0 && idx < points.count - 1
         )
         labeledField(
           "Out",
+          title: "Output",
           value: Binding(
-            get: { Int((pt.output * 255).rounded()) },
-            set: { updatePointOutput(at: idx, value: Double($0) / 255.0) }
+            get: { pt.output * 255 },
+            set: { updatePointOutput(at: idx, value: $0 / 255.0) }
           )
         )
       }
+      .id("\(selectedChannel.rawValue)-\(idx)")
     } else {
       Text("Click point to edit values")
         .font(.caption2)
@@ -284,20 +352,19 @@ struct IntegratedCurvesView: View {
     }
   }
 
-  private func labeledField(_ label: String, value: Binding<Int>) -> some View {
+  private func labeledField(
+    _ label: String, title: String, value: Binding<Double>, isEditable: Bool = true
+  ) -> some View {
     HStack(spacing: 2) {
       Text(label)
-        .font(.system(size: 8))
-        .foregroundStyle(.tertiary)
-        .frame(width: 16, alignment: .leading)
-      TextField("", value: value, format: .number)
-        .textFieldStyle(.plain)
-        .font(.caption)
-        .monospacedDigit()
-        .frame(width: 32)
-        .padding(.vertical, 2)
-        .padding(.horizontal, 4)
-        .background(RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.12)))
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+      AdjustmentValueField(
+        title: "\(channelName(selectedChannel)) curve \(title.lowercased())",
+        value: value, range: 0...255, valueFormat: "%.0f", step: 1, width: 38
+      )
+      .disabled(!isEditable)
+      .help(isEditable ? "Click to enter an exact value." : "Endpoint input is fixed.")
     }
   }
 
@@ -356,14 +423,22 @@ struct IntegratedCurvesView: View {
   }
 
   private func resetChannel(_ channel: CurveChannel) {
-    let pts = [CurvePoint(input: 0, output: 0), CurvePoint(input: 1, output: 1)]
-    switch channel {
-    case .rgb: model.setCurveControlPoints(pts)
-    case .red: model.setRedCurveControlPoints(pts)
-    case .green: model.setGreenCurveControlPoints(pts)
-    case .blue: model.setBlueCurveControlPoints(pts)
-    }
+    Self.resetChannel(channel, in: model)
     if selectedChannel == channel { selectedPointIndex = nil }
+  }
+
+  /// The menu's complete reset shares the same history gesture as continuous edits.
+  static func resetAllChannels(in model: AppModel, editingGestureAction: EditingGestureAction) {
+    editingGestureAction("Reset All Curves", true)
+    defer { editingGestureAction("Reset All Curves", false) }
+    let channels =
+      model.parameters.filmType.supportsColorCorrections ? CurveChannel.allCases : [.rgb]
+    for channel in channels { resetChannel(channel, in: model) }
+  }
+
+  private static func resetChannel(_ channel: CurveChannel, in model: AppModel) {
+    let pts = [CurvePoint(input: 0, output: 0), CurvePoint(input: 1, output: 1)]
+    setControlPoints(pts, for: channel, in: model)
   }
 
   private var currentControlPoints: [CurvePoint] {
@@ -388,11 +463,17 @@ struct IntegratedCurvesView: View {
         output: min(max($0.output, 0), 1)
       )
     }.sorted { $0.input < $1.input }
-    switch selectedChannel {
-    case .rgb: model.setCurveControlPoints(normalized)
-    case .red: model.setRedCurveControlPoints(normalized)
-    case .green: model.setGreenCurveControlPoints(normalized)
-    case .blue: model.setBlueCurveControlPoints(normalized)
+    Self.setControlPoints(normalized, for: selectedChannel, in: model)
+  }
+
+  private static func setControlPoints(
+    _ points: [CurvePoint], for channel: CurveChannel, in model: AppModel
+  ) {
+    switch channel {
+    case .rgb: model.setCurveControlPoints(points)
+    case .red: model.setRedCurveControlPoints(points)
+    case .green: model.setGreenCurveControlPoints(points)
+    case .blue: model.setBlueCurveControlPoints(points)
     }
   }
 
@@ -424,34 +505,42 @@ struct IntegratedCurvesView: View {
     }
     guard !nearExisting else { return }
 
-    var newPoints = points
     let newPoint = CurvePoint(input: norm.x, output: norm.y)
-    newPoints.append(newPoint)
-    newPoints.sort { $0.input < $1.input }
+    guard let newPoints = CurveControlGeometry.inserting(newPoint, into: points) else {
+      // A curve has one output per input. A click in an occupied input column
+      // selects that point instead of adding a hidden duplicate knot.
+      selectedPointIndex = points.indices.min {
+        abs(points[$0].input - norm.x) < abs(points[$1].input - norm.x)
+      }
+      return
+    }
     setControlPoints(newPoints)
     selectedPointIndex = newPoints.firstIndex(of: newPoint)
   }
 
   private func handlePointDrag(value: DragGesture.Value, pointIndex: Int, drawRect: CGRect) {
-    let inv = makeInverseTransform(drawRect: drawRect)
-    let norm = inv(value.location)
+    guard let pointDrag, pointDrag.index == pointIndex,
+      pointDrag.channel == selectedChannel,
+      pointDrag.source == model.selection?.standardizedFileURL.path,
+      drawRect.width > 0, drawRect.height > 0
+    else { return }
+    let norm = CurveControlGeometry.draggedPoint(
+      from: pointDrag.point, translation: value.translation, size: drawRect.size)
     var points = currentControlPoints
     guard pointIndex < points.count else { return }
-
-    if pointIndex == 0 {
-      points[pointIndex] = CurvePoint(input: 0, output: min(max(norm.y, 0), 1))
-    } else if pointIndex == points.count - 1 {
-      points[pointIndex] = CurvePoint(input: 1, output: min(max(norm.y, 0), 1))
-    } else {
-      let spacing = 1.0 / 255.0
-      let lower = points[pointIndex - 1].input + spacing
-      let upper = points[pointIndex + 1].input - spacing
-      points[pointIndex] = CurvePoint(
-        input: min(max(norm.x, lower), upper),
-        output: min(max(norm.y, 0), 1)
-      )
-    }
+    let inputRange = CurveControlGeometry.inputRange(at: pointIndex, in: points)
+    points[pointIndex] = CurvePoint(
+      input: min(max(norm.input, inputRange.lowerBound), inputRange.upperBound),
+      output: norm.output)
     setControlPoints(points)
+  }
+
+  private func finishPointDrag() {
+    if let pointDrag {
+      editingGestureAction("\(pointDrag.channel.rawValue) Curve", false)
+    }
+    pointDrag = nil
+    isDraggingPoint = false
   }
 
   private func deletePoint(at index: Int) {
@@ -468,11 +557,9 @@ struct IntegratedCurvesView: View {
     var points = currentControlPoints
     guard index < points.count else { return }
     guard index > 0, index < points.count - 1 else { return }
-    let spacing = 1.0 / 255.0
-    let lower = points[index - 1].input + spacing
-    let upper = points[index + 1].input - spacing
+    let range = CurveControlGeometry.inputRange(at: index, in: points)
     points[index] = CurvePoint(
-      input: min(max(value, lower), upper),
+      input: min(max(value, range.lowerBound), range.upperBound),
       output: points[index].output
     )
     setControlPoints(points)
@@ -486,5 +573,48 @@ struct IntegratedCurvesView: View {
       output: min(max(value, 0), 1)
     )
     setControlPoints(points)
+  }
+}
+
+private struct CurvePointDrag {
+  let point: CurvePoint
+  let index: Int
+  let channel: CurveChannel
+  let source: String?
+}
+
+private struct CurveGraphIdentity: Hashable {
+  let source: String?
+  let channel: CurveChannel
+}
+
+enum CurveControlGeometry {
+  static let minimumInputSpacing = 1.0 / 255
+
+  static func inserting(_ point: CurvePoint, into points: [CurvePoint]) -> [CurvePoint]? {
+    guard point.input > 0, point.input < 1,
+      points.allSatisfy({ abs($0.input - point.input) >= minimumInputSpacing })
+    else { return nil }
+    return (points + [point]).sorted { $0.input < $1.input }
+  }
+
+  static func inputRange(at index: Int, in points: [CurvePoint]) -> ClosedRange<Double> {
+    if index == 0 { return 0...0 }
+    if index == points.count - 1 { return 1...1 }
+    let lower = points[index - 1].input + minimumInputSpacing
+    let upper = points[index + 1].input - minimumInputSpacing
+    // Old or imported recipes can contain tighter spacing than the editor
+    // allows. Preserve that input while still allowing its output to move.
+    guard lower <= upper else { return points[index].input...points[index].input }
+    return lower...upper
+  }
+
+  static func draggedPoint(
+    from point: CurvePoint, translation: CGSize, size: CGSize
+  ) -> CurvePoint {
+    guard size.width > 0, size.height > 0 else { return point }
+    return CurvePoint(
+      input: min(max(point.input + translation.width / size.width, 0), 1),
+      output: min(max(point.output - translation.height / size.height, 0), 1))
   }
 }

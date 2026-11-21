@@ -121,9 +121,9 @@ public actor ExportManager {
       estimatedMemory($0.element.image) > estimatedMemory($1.element.image)
     }
 
-    var results = [(Int, ExportResult)]()
-    var completed = 0
     let total = requests.count
+    var results = [ExportResult?](repeating: nil, count: total)
+    var completed = 0
 
     await withTaskGroup(of: (Int, ExportResult).self) { group in
       var iterator = sorted.makeIterator()
@@ -137,7 +137,7 @@ public actor ExportManager {
       }
 
       for await (index, result) in group {
-        results.append((index, result))
+        results[index] = result
         completed += 1
         progress?(completed, total, result.isSuccess)
 
@@ -150,24 +150,20 @@ public actor ExportManager {
       }
     }
 
-    if results.count < total {
-      let completedIndices = Set(results.map(\.0))
-      for (index, request) in requests.enumerated() where !completedIndices.contains(index) {
-        results.append(
-          (
-            index,
-            ExportResult(
-              sourceURL: request.sourceURL,
-              destinationURL: request.destinationURL,
-              error: ExportManagerError.cancelled
-            )
-          ))
+    if completed < total {
+      for (index, request) in requests.enumerated() where results[index] == nil {
+        results[index] = ExportResult(
+          sourceURL: request.sourceURL,
+          destinationURL: request.destinationURL,
+          error: ExportManagerError.cancelled
+        )
         completed += 1
         progress?(completed, total, false)
       }
     }
 
-    return results.sorted { $0.0 < $1.0 }.map { $0.1 }
+    // Every slot now contains either its worker result or a cancellation result.
+    return results.map { $0! }
   }
 
   // Synchronous packing and ImageIO work must leave the orchestration actor so

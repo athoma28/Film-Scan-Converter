@@ -9,6 +9,63 @@ import Testing
 @Suite("Retained corrected canvas navigation", .serialized)
 @MainActor
 struct RetainedCanvasNavigationTests {
+  @Test("Only interrupted cold RAW selections wait before decoding a draft")
+  func coalescesInterruptedRawDrafts() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let model = fixture.model()
+    // Keep unseen neighbours cold and hold the draft tier for inspection.
+    model.handlePreviewMemoryPressure(isUnderPressure: true)
+    let decoder = CanvasDecodeGate()
+    model.rawPreviewSessionDecoder = decoder.decode
+    let abandoned = CanvasPublicationGate()
+    let final = CanvasPublicationGate()
+    var waits = 0
+    model.waitForInterruptedRawDraft = {
+      waits += 1
+      await (waits == 1 ? abandoned : final).holdOnce()
+    }
+    defer {
+      abandoned.release()
+      final.release()
+      model.closeAllScans()
+    }
+
+    model.importFiles(fixture.urls)
+    try await waitUntil { model.previewImage != nil && !model.isRendering }
+    let first = try #require(model.decodedImage)
+    #expect(waits == 0)
+    try #require(model.selectAdjacentScan(offset: 1))
+    try #require(model.selectAdjacentScan(offset: 1))
+    try await waitUntil { abandoned.isHeld }
+
+    // Returning to a resident session bypasses the wait even during the burst.
+    try #require(model.selectAdjacentScan(offset: -2))
+    #expect(model.decodedImage == first)
+    #expect(!model.isLoading)
+    abandoned.release()
+    try #require(model.selectAdjacentScan(offset: 1))
+    try #require(model.selectAdjacentScan(offset: 1))
+    try await waitUntil { final.isHeld }
+    #expect(decoder.draftPaths == [fixture.urls[0].standardizedFileURL.path])
+    let revision = model.publishedRenderRevision
+    final.release()
+    try await waitUntil {
+      model.publishedRenderRevision > revision && model.previewSourceKind == .rawDraft
+        && !model.isRendering
+    }
+    #expect(model.selection == fixture.urls[2])
+    #expect(model.decodedImage?.pixels.first == 18_000)
+    #expect(waits == 2)
+    let expectedDrafts = [fixture.urls[0], fixture.urls[2]].map { $0.standardizedFileURL.path }
+    #expect(decoder.draftPaths == expectedDrafts)
+
+    // A cold selection after the previous load completed also starts immediately.
+    try #require(model.selectAdjacentScan(offset: -1))
+    try await waitUntil { model.decodedImage?.pixels.first == 13_000 && !model.isRendering }
+    #expect(waits == 2)
+  }
+
   @Test(
     "Evicted RAW sessions immediately restore the latest half-size canvas at its full logical size")
   func revisitingEvictedCanvas() async throws {
@@ -356,6 +413,9 @@ private final class CanvasDecodeGate: @unchecked Sendable {
   private var heldPath: String?
   private var waiting = false
   private var completedFulls = 0
+  private var drafts: [String] = []
+
+  var draftPaths: [String] { condition.withLock { drafts } }
 
   var isHeld: Bool {
     condition.lock()
@@ -385,6 +445,7 @@ private final class CanvasDecodeGate: @unchecked Sendable {
 
   func decode(_ url: URL, _ kind: PreviewSourceKind) throws -> CachedPreviewSession {
     condition.lock()
+    if kind == .rawDraft { drafts.append(url.standardizedFileURL.path) }
     while kind == .rawFull && heldPath == url.standardizedFileURL.path {
       waiting = true
       condition.wait()

@@ -61,6 +61,35 @@ struct PhotographicToneTests {
     #expect(PhotographicTone.luminance(0.6, parameters: negative) < 0.6)
   }
 
+  @Test("White balance preserves colored shadow detail across the sRGB boundary")
+  func whiteBalancePreservesSaturatedRamps() {
+    // Interior slide codes, including the green and magenta patches that rendered
+    // solid black when only the wider Rec.2020 working gamut was protected.
+    let cases: [(Double, Double, [UInt16])] = [
+      (-100, 0, [2_048, 49_152, 2_048]),
+      (100, 0, [57_344, 2_048, 49_152]),
+      (0, 1, [64_000, 2_048, 2_048]),
+      (0, -1, [32_768, 49_152, 2_048]),
+      (-100, -1, [57_344, 24_576, 2_048]),
+      (100, 1, [57_344, 2_048, 2_048]),
+    ]
+    for (temperature, tint, patch) in cases {
+      let pixels = (8...16).flatMap { step in patch.map { UInt16(Int($0) * step / 16) } }
+      let source = UInt16Image(width: 9, height: 1, channels: 3, pixels: pixels)
+      for version in 2...4 {
+        let settings = ProcessingParameters(
+          filmType: .slide,
+          photoAdjustments: .init(
+            schemaVersion: version, temperatureShiftMired: temperature, tint: tint))
+        let result = FilmProcessing.correctedPreview(image: source, parameters: settings)
+        #expect(result.pixels.allSatisfy { $0 > 0 && $0 < .max })
+        let dominant = patch.firstIndex(of: patch.max()!)!
+        let ramp = stride(from: dominant, to: result.pixels.count, by: 3).map { result.pixels[$0] }
+        #expect(zip(ramp, ramp.dropFirst()).allSatisfy { $0 < $1 })
+      }
+    }
+  }
+
   @Test("A curve after exposure retains distinct bright values")
   func highlightHeadroomThroughCurves() {
     let levels: [UInt16] = [160, 192, 224, 255].map { $0 * 257 }

@@ -136,6 +136,17 @@ struct AdjustmentValueFieldInteractionTests {
     }
     var editor = try await beginEditing(in: hosting, window: window)
     try await observeNativeTurn(
+      "untouched rounded value", editor: editor, in: hosting, window: window, state: state)
+    try #require(window.makeFirstResponder(nil), "Native responder resignation was refused")
+    try await waitUntil("untouched focus loss", in: hosting, window: window) {
+      !hasEditableTextField(in: hosting)
+    }
+    #expect(state.value == 0.123456)
+    #expect(state.commits == 0)
+    #expect(state.gestures.isEmpty)
+
+    editor = try await beginEditing(in: hosting, window: window)
+    try await observeNativeTurn(
       "before typing", editor: editor, in: hosting, window: window, state: state)
     replaceText("0.50", in: editor)
     try await observeNativeTurn(
@@ -186,6 +197,48 @@ struct AdjustmentValueFieldInteractionTests {
     }
     #expect(state.value == 0.75)
     #expect(state.commits == 2)
+
+    // Invalid Return must retain the draft for correction, without opening a
+    // history gesture or writing a numeric prefix to the binding.
+    editor = try await beginEditing(in: hosting, window: window)
+    try await observeNativeTurn(
+      "before invalid typing", editor: editor, in: hosting, window: window, state: state)
+    replaceText("1.2abc", in: editor)
+    try await observeNativeTurn(
+      "after invalid typing", editor: editor, in: hosting, window: window, state: state)
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await observeNativeTurn(
+      "invalid Return", editor: editor, in: hosting, window: window, state: state)
+    #expect(editor.string == "1.2abc")
+    #expect(state.value == 0.75)
+    #expect(state.commits == 2)
+    #expect(state.gestures == [true, false, true, false])
+    replaceText("1.25", in: editor)
+    try await observeNativeTurn(
+      "corrected invalid draft", editor: editor, in: hosting, window: window, state: state)
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await waitUntil("corrected Return commit", in: hosting, window: window) {
+      state.value == 1.25 && !hasEditableTextField(in: hosting)
+    }
+    #expect(state.commits == 3)
+    #expect(state.gestures == [true, false, true, false, true, false])
+
+    // Another control can change the value without changing the source. Its
+    // value must survive a late focus-loss commit from this stale draft.
+    editor = try await beginEditing(in: hosting, window: window)
+    try await observeNativeTurn(
+      "before stale-value typing", editor: editor, in: hosting, window: window, state: state)
+    replaceText("2.25", in: editor)
+    try await observeNativeTurn(
+      "after stale-value typing", editor: editor, in: hosting, window: window, state: state)
+    state.value = -0.5
+    try #require(window.makeFirstResponder(nil), "Native responder resignation was refused")
+    try await waitUntil("value-change cancellation", in: hosting, window: window) {
+      !hasEditableTextField(in: hosting)
+    }
+    #expect(state.value == -0.5)
+    #expect(state.commits == 3)
+    #expect(state.gestures == [true, false, true, false, true, false])
   }
 
   private func beginEditing(in hosting: NSView, window: NSWindow) async throws -> NSTextView {

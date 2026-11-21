@@ -19,3 +19,8 @@ libraw_include_dir="$(pkg-config --variable=includedir libraw_r)"
 "${CXX:-clang++}" -std=c++14 -O3 -Wall -Wextra -Werror \
   "$script_dir/tests/XTransHomogeneityTests.cpp" -o "$test_dir/xtrans-homogeneity-test"
 "$test_dir/xtrans-homogeneity-test"
+
+# Exact low-ISO sharpening across row bands, with unchanged borders/canaries.
+"${CXX:-clang++}" -std=c++14 -O3 -Wall -Wextra -Werror \
+  "$script_dir/tests/IsoSharpenTests.cpp" -o "$test_dir/iso-sharpen-test"
+"$test_dir/iso-sharpen-test"

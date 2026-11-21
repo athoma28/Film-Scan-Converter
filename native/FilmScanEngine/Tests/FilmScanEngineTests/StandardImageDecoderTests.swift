@@ -68,7 +68,8 @@ struct StandardImageDecoderTests {
     )
     try source.write(to: url, format: .tiff, parameters: ExportParameters(format: .tiff))
 
-    let preview = try StandardImageDecoder.decodePreview(url, maxDimension: 160)
+    let decoded = try StandardImageDecoder.decodePreviewWithDimensions(url, maxDimension: 160)
+    let preview = decoded.image
     let full = try StandardImageDecoder.decode(url)
 
     #expect(max(preview.width, preview.height) <= 160)
@@ -76,6 +77,7 @@ struct StandardImageDecoderTests {
     #expect(preview.channels == 3)
     #expect(full.width == 1_200)
     #expect(full.height == 800)
+    #expect(decoded.fullResolutionDimensions == PixelDimensions(width: 1_200, height: 800))
   }
 
   @Test("Preview and full decode apply the same metadata orientation")
@@ -105,12 +107,15 @@ struct StandardImageDecoderTests {
     #expect(CGImageDestinationFinalize(destination))
 
     let preview = try StandardImageDecoder.decodePreview(url, maxDimension: 16)
+    let bounded = try StandardImageDecoder.decodePreviewWithDimensions(url, maxDimension: 2)
     let full = try StandardImageDecoder.decode(url)
 
     #expect(preview.width == 2)
     #expect(preview.height == 4)
     #expect(full.width == preview.width)
     #expect(full.height == preview.height)
+    #expect(bounded.image.height == 2)
+    #expect(bounded.fullResolutionDimensions == PixelDimensions(width: 2, height: 4))
     // EXIF 6 is a clockwise quarter turn: each source column becomes a row,
     // with the bottom source pixel on the left.
     let expected = UInt16Image(

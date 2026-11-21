@@ -236,6 +236,30 @@ struct PreviewSessionCacheTests {
     #expect(cache.count == 0 && cache.physicalByteCount == 0)
   }
 
+  @Test("Clearing other sessions retains the selected raster and valid eviction order")
+  func clearPreservingSelectedSession() throws {
+    let session = try makeSession()
+    let limits = PreviewSessionCache.Limits(count: 3, bytes: .max, additionalReservedBytes: 0)
+    var cache = PreviewSessionCache()
+    for key in ["before", "selected", "after"] {
+      cache.insert(session, forKey: key, limits: limits, preserving: nil)
+    }
+    let rendered = try renderedPreview(for: session)
+    cache.storeRenderedPreview(rendered, forKey: "selected", limits: limits, preserving: nil)
+
+    cache.removeAll(except: "selected")
+    #expect(cache.count == 1)
+    #expect(cache["selected"]?.previewRenderer === session.previewRenderer)
+    #expect(cache.renderedPreview(forKey: "selected")?.result.cgImage === rendered.result.cgImage)
+    #expect(cache.physicalByteCount == session.byteCount + rendered.byteCount)
+
+    let oneEntry = PreviewSessionCache.Limits(count: 1, bytes: .max, additionalReservedBytes: 0)
+    cache.insert(session, forKey: "new", limits: oneEntry, preserving: nil)
+    #expect(cache.count == 1 && cache["new"] != nil && cache["selected"] == nil)
+    cache.removeAll(except: "missing")
+    #expect(cache.count == 0 && cache.physicalByteCount == 0 && cache.reservedByteCount == 0)
+  }
+
   @Test("Source upgrades invalidate rasters and reject late results from the old renderer")
   func sourceReplacement() throws {
     let draft = try makeSession(kind: .rawDraft)

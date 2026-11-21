@@ -94,6 +94,8 @@ struct ExportDestinationTests {
     model.setExportFormat(.png)
     model.exportSelected()
     #expect(model.isExporting)
+    #expect(model.isActiveExport(for: first))
+    #expect(!model.isPendingExport(for: second))
 
     model.setExportDestinationDirectory(fixture.commonDirectory)
     model.selectedFiles = [second]
@@ -103,12 +105,16 @@ struct ExportDestinationTests {
     model.setExportFormat(.jpeg)
     model.addSelectedToExportQueue()
     model.addSelectedToExportQueue()
+    #expect(model.isActiveExport(for: first))
+    #expect(model.isPendingExport(for: second))
     // Changes after enqueue must not reroute any of the four jobs.
     model.setExportDestinationDirectory(fixture.commonDirectory)
     model.setExportFormat(.tiff)
     try await waitUntil { !model.isExporting && model.exportProgressCurrent == 4 }
 
     #expect(model.exportErrors.isEmpty)
+    #expect(!model.isActiveExport(for: first))
+    #expect(!model.isPendingExport(for: second))
     #expect(
       FileManager.default.fileExists(
         atPath: fixture.firstDirectory.appendingPathComponent("first-2.png").path))

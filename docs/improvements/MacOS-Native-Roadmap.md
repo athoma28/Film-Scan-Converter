@@ -4,7 +4,7 @@ This is the ordered plan for remaining product work. Implemented capabilities
 and dated validation belong in [development status](../development/native-macos.md);
 user-facing behavior belongs in [Features](../features.md).
 
-Reviewed against the local working tree on October 11, 2026 UTC. These priorities
+Reviewed against the local working tree on October 22, 2026 PDT. These priorities
 target remaining source behavior after Beta 3. Film Base / LookRecipe,
 retained previews, bounded neighbour warming, version-4 tone controls, and
 priority RAW scheduling are implemented. The immediate workflow repairs and
@@ -12,6 +12,9 @@ perspective/framing improvements are complete; the
 [September 25 validation](../development/roadmap-follow-through-2026-09-25.md)
 records photographic Metal comparisons, full-resolution exports, the migrated
 color study, and remaining limits.
+The owner-directed [October 14 performance follow-up](../performance/geometry-iso-work-2026-10-14.md)
+adds exact geometry-buffer reuse and parallel low-ISO sharpening. It leaves the
+photographic and repeated-capture acceptance steps below open.
 The later September 27–October 2 performance implementations are also complete
 source work; their bounded evidence and further candidates are in the
 [performance index](../performance/index.md). A documentation review does not
@@ -28,6 +31,14 @@ a measured performance problem, or establish distribution evidence.
 Computer Use testing was deferred at the owner's request in the recorded
 validation work. Automated and file-based verification continue; the photographic
 and distribution acceptance below remains open.
+
+The [October 22 follow-up](../performance/first-load-interaction-2026-10-22.md)
+repairs first-load look/geometry initialization and collects native-window
+interaction evidence. The November 20 follow-up reproduced the first-drag
+failure by moving foreground ownership after mouse-down. The hosted check
+now verifies stable focus before a gesture and confirms each event arrived.
+See the [current verification results](../development/native-macos.md#verification-summary)
+for coverage and remaining limits.
 
 ## 0.3 Workflow Scope
 

@@ -62,18 +62,32 @@ struct ExportPreparationCancellationTests {
     model.setExportDestinationDirectory(destination)
     model.setExportFormat(.png)
     model.exportAll()
+    #expect(!model.isCancellingExport)
+    model.showImportPanel()
+    #expect(model.status == "Wait for the active export to finish before importing more scans.")
+    #expect(model.files == sources)
     try await waitUntil { probe.isHeld }
     #expect(probe.startedURLs == attemptedSources)
     #expect(!probe.decodedOnMainThread)
     #expect(model.exportProgressCurrent == committedBeforeCancellation)
 
     model.cancelExport()
+    #expect(model.isCancellingExport)
+    let cancellationStatus = model.status
+    let queueCount = model.exportQueueCount
+    let progressTotal = model.exportProgressTotal
+    model.addSelectedToExportQueue()
+    model.cancelExport()
+    #expect(model.exportProgressTotal == progressTotal)
+    #expect(model.exportQueueCount == queueCount)
+    #expect(model.status == cancellationStatus)
     await Task.yield()
     #expect(model.isExporting, "The active synchronous decode must drain before completion")
     #expect(probe.completedURLs == committedSources)
     #expect(probe.startedURLs == attemptedSources)
     probe.release()
     try await waitUntil { !model.isExporting }
+    #expect(!model.isCancellingExport)
 
     #expect(probe.startedURLs == attemptedSources)
     #expect(probe.completedURLs == attemptedSources)
@@ -97,6 +111,7 @@ struct ExportPreparationCancellationTests {
     // Cancellation does not poison another run: all sources must decode and
     // commit normally once the held stage has drained.
     model.exportAll()
+    #expect(!model.isCancellingExport)
     try await waitUntil { !model.isExporting }
     #expect(model.exportErrors.isEmpty)
     #expect(probe.startedURLs == attemptedSources + sources)

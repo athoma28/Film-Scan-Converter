@@ -33,9 +33,14 @@ struct ContactSheetExportTests {
 
     model.exportContactSheet()
     #expect(model.isExporting && model.isExportingContactSheet)
+    #expect(model.isActiveExport(for: fixture.sources[0]))
+    #expect(!model.isPendingExport(for: fixture.sources[1]))
+    #expect(model.isPendingExport(for: fixture.sources[2]))
     // Mutate after the synchronous snapshot, before the worker starts decoding.
     model.setExposureEV(2)
     try await waitUntil { !model.isExporting }
+    #expect(!model.isActiveExport(for: fixture.sources[0]))
+    #expect(!model.isPendingExport(for: fixture.sources[2]))
     #expect(model.exportErrors.isEmpty)
     #expect(model.exportProgressCurrent == 2)
     #expect(probe.urls == [fixture.sources[0], fixture.sources[2]])
@@ -86,8 +91,10 @@ struct ContactSheetExportTests {
     #expect(model.exportProgressTotal == 2)
     #expect(model.isExportingContactSheet)
     model.cancelExport()
+    #expect(model.isCancellingExport)
     releaseDecode.signal()
     try await waitUntil { !model.isExporting }
+    #expect(!model.isCancellingExport)
     #expect(probe.urls.count == 1)
     #expect(model.lastContactSheetURL == nil)
     #expect(model.exportErrors.isEmpty)

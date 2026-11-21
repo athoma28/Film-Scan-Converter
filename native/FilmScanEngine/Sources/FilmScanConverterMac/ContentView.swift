@@ -183,6 +183,7 @@ struct ContentView: View {
                   ? Color.red : Color.secondary
               )
               .lineLimit(1)
+              .help(statusBarMessage)
             if !model.openRollStatus.isEmpty {
               Text(model.openRollStatus)
                 .foregroundStyle(Color.red)
@@ -216,6 +217,9 @@ struct ContentView: View {
     }
     .navigationSplitViewStyle(.balanced)
     .onChange(of: showLivePreview) { camera.toggle() }
+    .onChange(of: model.files.isEmpty) {
+      if model.files.isEmpty { presetPreviews.clear() }
+    }
     .toolbar { toolbar }
     .focusedSceneValue(
       \.workspaceCommands,
@@ -534,36 +538,13 @@ struct ContentView: View {
 
   private var inspector: some View {
     VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(alignment: .firstTextBaseline) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(model.selection?.deletingPathExtension().lastPathComponent ?? "Adjustments")
-              .font(.headline)
-              .lineLimit(1)
-            if let dimensions = model.selectedOutputDimensions {
-              Text("Full output \(dimensions.width) × \(dimensions.height) px")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-          }
-          Spacer()
-        }
-
-        Picker("Inspector", selection: $inspectorPage) {
-          ForEach(InspectorPage.allCases) { page in
-            Label(page.rawValue, systemImage: page.systemImage)
-              .tag(page)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-      }
-      .padding(14)
+      ViewUpdateScope { inspectorHeader }
+        .padding(14)
 
       Divider()
 
       ScrollView {
-        inspectorPageContent
+        ViewUpdateScope { inspectorPageContent }
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -573,6 +554,34 @@ struct ContentView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .clipped()
     .background(Color(nsColor: .controlBackgroundColor))
+  }
+
+  private var inspectorHeader: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(model.selection?.deletingPathExtension().lastPathComponent ?? "Adjustments")
+            .font(.headline)
+            .lineLimit(1)
+            .help(model.selection?.standardizedFileURL.path ?? "Adjustments")
+          if let dimensions = model.selectedOutputDimensions {
+            Text("Full output \(dimensions.width) × \(dimensions.height) px")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+        Spacer()
+      }
+
+      Picker("Inspector", selection: $inspectorPage) {
+        ForEach(InspectorPage.allCases) { page in
+          Label(page.rawValue, systemImage: page.systemImage)
+            .tag(page)
+        }
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
+    }
   }
 
   @ViewBuilder
@@ -592,6 +601,7 @@ struct ContentView: View {
           Image(systemName: "doc.on.doc")
             .frame(width: 16)
         }
+        .accessibilityLabel("Copy corrections")
         .help("Copy corrections (⌘⌥C)")
 
         Button(action: model.pasteCorrectionSettings) {
@@ -599,6 +609,7 @@ struct ContentView: View {
             .frame(width: 16)
         }
         .disabled(!model.canPasteCorrectionSettings)
+        .accessibilityLabel("Paste corrections")
         .help("Paste corrections (⌘⌥V)")
 
         Spacer()
@@ -620,6 +631,7 @@ struct ContentView: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .accessibilityLabel("Batch and roll actions")
         .help("Batch and roll actions")
       }
       .controlSize(.small)
@@ -926,20 +938,26 @@ struct ContentView: View {
 
   private var developInspector: some View {
     LazyVStack(spacing: 10) {
-      developQuickActionsBar
-      filmBaseSection
-      presetsSection
-      lightSection
-        .disabled(!FilmBase.resolved(from: model.parameters).supportsLooks)
-      colorSection
-        .disabled(!FilmBase.resolved(from: model.parameters).supportsLooks)
-      Button(action: model.resetDevelopAdjustments) {
-        Label("Reset Adjustments", systemImage: "arrow.counterclockwise")
-          .frame(maxWidth: .infinity)
+      ViewUpdateScope { developQuickActionsBar }
+      ViewUpdateScope { filmBaseSection }
+      ViewUpdateScope { presetsSection }
+      ViewUpdateScope {
+        lightSection
+          .disabled(!FilmBase.resolved(from: model.parameters).supportsLooks)
       }
-      .buttonStyle(.bordered)
-      .disabled(!model.hasPreviewImage)
-      .padding(.top, 4)
+      ViewUpdateScope {
+        colorSection
+          .disabled(!FilmBase.resolved(from: model.parameters).supportsLooks)
+      }
+      ViewUpdateScope {
+        Button(action: model.resetDevelopAdjustments) {
+          Label("Reset Adjustments", systemImage: "arrow.counterclockwise")
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(!model.hasPreviewImage)
+        .padding(.top, 4)
+      }
     }
   }
 
@@ -1032,27 +1050,7 @@ struct ContentView: View {
         }
         .font(.caption.weight(.medium))
 
-        let low = model.previewStatistics.lowClippingRatios
-        let high = model.previewStatistics.highClippingRatios
-        let maxShadowClip = max(low.blue, low.green, low.red) * 100
-        let maxHighlightClip = max(high.blue, high.green, high.red) * 100
-        if maxShadowClip > 0.05 || maxHighlightClip > 0.05 {
-          HStack {
-            Text("Clipping:")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-            if maxShadowClip > 0.05 {
-              Text("Shadows \(String(format: "%.1f", maxShadowClip))%")
-                .font(.caption2)
-                .foregroundStyle(maxShadowClip > 2.0 ? .orange : .secondary)
-            }
-            if maxHighlightClip > 0.05 {
-              Text("Highlights \(String(format: "%.1f", maxHighlightClip))%")
-                .font(.caption2)
-                .foregroundStyle(maxHighlightClip > 2.0 ? .orange : .secondary)
-            }
-          }
-        }
+        InspectorClippingReadout(model: model)
       }
     }
     .disabled(!model.parameters.filmType.supportsToneCorrections)
@@ -1302,33 +1300,20 @@ struct ContentView: View {
 
   private var framingControls: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        Button(action: { model.detectCrop() }) {
-          if model.isCropDetectionRunning {
-            ProgressView()
-              .controlSize(.small)
-          } else {
-            Label("Auto Frame", systemImage: "sparkles")
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) {
+          autoFrameButton
+          manualCropButton
+          perspectiveButton
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: 8) {
+          autoFrameButton
+          HStack(spacing: 8) {
+            manualCropButton
+            perspectiveButton
           }
         }
-        .disabled(
-          model.decodedImage == nil || model.isCropDetectionRunning || isPerspectiveEditing)
-
-        Button(action: toggleCropping) {
-          Label(
-            isCropping ? "Done" : "Manual Crop",
-            systemImage: isCropping ? "checkmark" : "crop"
-          )
-        }
-        .disabled(model.decodedImage == nil || isPerspectiveEditing)
-
-        Button(action: togglePerspectiveEditing) {
-          Label(
-            isPerspectiveEditing ? "Done" : "Perspective",
-            systemImage: isPerspectiveEditing ? "checkmark" : "square.on.square.dashed"
-          )
-        }
-        .disabled(model.decodedImage == nil)
       }
       .controlSize(.small)
 
@@ -1447,6 +1432,38 @@ struct ContentView: View {
     }
   }
 
+  private var autoFrameButton: some View {
+    Button(action: { model.detectCrop() }) {
+      BusyActionLabel(
+        "Auto Frame", systemImage: "sparkles", isBusy: model.isCropDetectionRunning)
+    }
+    .disabled(model.decodedImage == nil || model.isCropDetectionRunning || isPerspectiveEditing)
+  }
+
+  private var manualCropButton: some View {
+    Button(action: toggleCropping) {
+      ZStack {
+        Label("Manual Crop", systemImage: "crop").hidden()
+        Label(
+          isCropping ? "Done" : "Manual Crop",
+          systemImage: isCropping ? "checkmark" : "crop")
+      }
+    }
+    .disabled(model.decodedImage == nil || isPerspectiveEditing)
+  }
+
+  private var perspectiveButton: some View {
+    Button(action: togglePerspectiveEditing) {
+      ZStack {
+        Label("Perspective", systemImage: "square.on.square.dashed").hidden()
+        Label(
+          isPerspectiveEditing ? "Done" : "Perspective",
+          systemImage: isPerspectiveEditing ? "checkmark" : "square.on.square.dashed")
+      }
+    }
+    .disabled(model.decodedImage == nil)
+  }
+
   private var perspectiveEditingControls: some View {
     VStack(alignment: .leading, spacing: 6) {
       Picker(
@@ -1485,11 +1502,8 @@ struct ContentView: View {
           startDustEditing()
           model.detectDustMask()
         } label: {
-          if model.isDustDetectionRunning {
-            ProgressView().controlSize(.small)
-          } else {
-            Label("Detect Dust", systemImage: "wand.and.stars")
-          }
+          BusyActionLabel(
+            "Detect Dust", systemImage: "wand.and.stars", isBusy: model.isDustDetectionRunning)
         }
         .disabled(
           model.decodedImage == nil || model.isLoading || model.isDustDetectionRunning
@@ -1519,11 +1533,8 @@ struct ContentView: View {
           Button {
             model.repairDustMask()
           } label: {
-            if model.isDustRepairRunning {
-              ProgressView().controlSize(.small)
-            } else {
-              Text("Auto Repair Mask")
-            }
+            BusyActionLabel(
+              "Auto Repair Mask", systemImage: "bandage", isBusy: model.isDustRepairRunning)
           }
           .disabled(
             model.dustSourceMask == nil || model.isDustDetectionRunning
@@ -1568,12 +1579,9 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 8) {
             Button(action: model.detectRebate) {
-              if model.isRebateDetectionRunning {
-                ProgressView()
-                  .controlSize(.small)
-              } else {
-                Label("Auto Detect Edge", systemImage: "viewfinder")
-              }
+              BusyActionLabel(
+                "Auto Detect Edge", systemImage: "viewfinder",
+                isBusy: model.isRebateDetectionRunning)
             }
             .disabled(
               model.decodedImage == nil || model.isRebateDetectionRunning
@@ -1606,6 +1614,7 @@ struct ContentView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .help(ffURL.path)
 
               Button(action: model.clearFlatField) {
                 Image(systemName: "xmark.circle.fill")
@@ -1613,6 +1622,7 @@ struct ContentView: View {
               }
               .buttonStyle(.plain)
               .controlSize(.small)
+              .accessibilityLabel("Clear flat field")
             }
           }
 
@@ -1863,10 +1873,15 @@ struct ContentView: View {
 
       InspectorSection("Destination", systemImage: "folder") {
         if let directory = model.exportParameters.destinationDirectory {
+          Text(directory.lastPathComponent)
+            .font(.callout.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(directory.path)
           Text(directory.path)
             .font(.caption)
             .foregroundStyle(.secondary)
-            .lineLimit(2)
+            .lineLimit(1)
             .truncationMode(.middle)
             .help(directory.path)
         } else {
@@ -1876,7 +1891,7 @@ struct ContentView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        HStack {
+        InspectorActionRow {
           Button("Choose Folder…", action: model.showExportFolderPicker)
           if model.exportParameters.destinationDirectory != nil {
             Button("Use Original Folders") {
@@ -1891,34 +1906,50 @@ struct ContentView: View {
             value: Double(model.exportProgressCurrent),
             total: Double(max(model.exportProgressTotal, 1))
           )
+          .accessibilityLabel(
+            model.isExportingContactSheet ? "Contact sheet progress" : "Export progress"
+          )
+          .accessibilityValue(
+            model.isCancellingExport
+              ? "Cancelling"
+              : "\(model.exportProgressCurrent) of \(model.exportProgressTotal) processed")
           if let filename = model.activeExportFilename {
             Text(filename)
               .font(.caption)
               .lineLimit(1)
+              .truncationMode(.middle)
+              .help(filename)
           }
           Text(
-            "Processing \(min(model.exportProgressCurrent + 1, model.exportProgressTotal)) of \(model.exportProgressTotal)"
+            model.isCancellingExport
+              ? "Cancelling after the active stage finishes…"
+              : "Processing \(min(model.exportProgressCurrent + 1, model.exportProgressTotal)) of \(model.exportProgressTotal)"
           )
           .font(.caption)
           .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
         }
 
-        HStack(spacing: 8) {
-          Button(exportSelectionButtonTitle, action: model.exportSelected)
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .disabled(model.selectedExportItemCount == 0)
-          Button("Export All", action: model.exportAll)
-            .buttonStyle(.bordered)
-            .frame(maxWidth: .infinity)
-            .disabled(model.files.isEmpty)
+        InspectorActionRow {
+          Button(action: model.exportSelected) {
+            Text(exportSelectionButtonTitle)
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(model.selectedExportItemCount == 0)
+          Button(action: model.exportAll) {
+            Text("Export All")
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.bordered)
+          .disabled(model.files.isEmpty)
         }
         .disabled(
           model.isExporting || model.isLoading || model.isBuildingScanStack
         )
 
         if model.isExporting {
-          HStack(spacing: 8) {
+          InspectorActionRow {
             if !model.isExportingContactSheet {
               Button(
                 model.selectedExportItemCount > 1
@@ -1928,25 +1959,35 @@ struct ContentView: View {
               )
               .buttonStyle(.borderedProminent)
               .frame(maxWidth: .infinity)
+              .disabled(model.isCancellingExport || model.selectedExportItemCount == 0)
             }
-            Button("Cancel", role: .cancel, action: model.cancelExport)
-              .buttonStyle(.bordered)
-              .frame(maxWidth: .infinity)
+            Button(
+              model.isCancellingExport ? "Cancelling…" : "Cancel Export",
+              role: .cancel, action: model.cancelExport
+            )
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity)
+            .disabled(model.isCancellingExport)
           }
-          Text(
-            model.isExportingContactSheet
-              ? "\(model.exportQueueCount) scans waiting"
-              : model.exportQueueCount == 1
-                ? "1 output waiting" : "\(model.exportQueueCount) outputs waiting"
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+          if !model.isCancellingExport {
+            Text(
+              model.isExportingContactSheet
+                ? model.exportQueueCount == 1
+                  ? "1 scan waiting" : "\(model.exportQueueCount) scans waiting"
+                : model.exportQueueCount == 1
+                  ? "1 output waiting" : "\(model.exportQueueCount) outputs waiting"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          }
         }
 
-        ForEach(model.exportErrors, id: \.self) { error in
+        ForEach(Array(model.exportErrors.enumerated()), id: \.offset) { _, error in
           Text(error)
             .font(.caption)
             .foregroundStyle(.red)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
         }
       }
 
@@ -1962,7 +2003,7 @@ struct ContentView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        HStack {
+        InspectorActionRow {
           Button("Save Selected PDF") { model.exportContactSheet() }
             .disabled(model.selectedExportItemCount == 0)
           Button("Save All PDF") { model.exportContactSheet(allFiles: true) }
@@ -2405,11 +2446,87 @@ private struct RawPreviewUpgradeBar: View {
   }
 }
 
-private struct InspectorSection<Content: View>: View {
+/// Keep the title and icon slot stable while a background action is running.
+private struct BusyActionLabel: View {
+  let title: String
+  let systemImage: String
+  let isBusy: Bool
+
+  init(_ title: String, systemImage: String, isBusy: Bool) {
+    self.title = title
+    self.systemImage = systemImage
+    self.isBusy = isBusy
+  }
+
+  var body: some View {
+    Label {
+      Text(title)
+    } icon: {
+      Image(systemName: systemImage)
+        .opacity(isBusy ? 0 : 1)
+        .overlay {
+          if isBusy {
+            ProgressView()
+              .controlSize(.mini)
+          }
+        }
+        .accessibilityHidden(true)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(title)
+    .accessibilityValue(isBusy ? "In progress" : "")
+  }
+}
+
+/// Use complete action titles to choose a row or column at narrow inspector widths.
+struct InspectorActionRow<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) { content }
+        .fixedSize(horizontal: true, vertical: false)
+      VStack(alignment: .leading, spacing: 8) { content }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Statistics arrive independently of edits; keep their observation outside
+/// the tone section so a diagnostic refresh does not reconstruct its controls.
+struct InspectorClippingReadout: View {
+  let model: AppModel
+
+  var body: some View {
+    let low = model.previewStatistics.lowClippingRatios
+    let high = model.previewStatistics.highClippingRatios
+    let maxShadowClip = max(low.blue, low.green, low.red) * 100
+    let maxHighlightClip = max(high.blue, high.green, high.red) * 100
+    if maxShadowClip > 0.05 || maxHighlightClip > 0.05 {
+      HStack {
+        Text("Clipping:")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        if maxShadowClip > 0.05 {
+          Text("Shadows \(String(format: "%.1f", maxShadowClip))%")
+            .font(.caption2)
+            .foregroundStyle(maxShadowClip > 2.0 ? .orange : .secondary)
+        }
+        if maxHighlightClip > 0.05 {
+          Text("Highlights \(String(format: "%.1f", maxHighlightClip))%")
+            .font(.caption2)
+            .foregroundStyle(maxHighlightClip > 2.0 ? .orange : .secondary)
+        }
+      }
+    }
+  }
+}
+
+struct InspectorSection<Content: View>: View {
   let title: String
   let systemImage: String
   var isModified: Bool
-  @ViewBuilder let content: Content
+  private let content: () -> Content
   @State private var isExpanded: Bool
 
   init(
@@ -2417,12 +2534,12 @@ private struct InspectorSection<Content: View>: View {
     systemImage: String,
     isModified: Bool = false,
     defaultExpanded: Bool = true,
-    @ViewBuilder content: () -> Content
+    @ViewBuilder content: @escaping () -> Content
   ) {
     self.title = title
     self.systemImage = systemImage
     self.isModified = isModified
-    self.content = content()
+    self.content = content
     self._isExpanded = State(initialValue: defaultExpanded)
   }
 
@@ -2456,9 +2573,12 @@ private struct InspectorSection<Content: View>: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .accessibilityLabel(title)
+      .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+      .accessibilityHint("Show or hide this section’s controls")
 
       if isExpanded {
-        content
+        content()
           .padding(.top, 2)
       }
     }
@@ -2508,6 +2628,7 @@ private struct GradingPointSlider: View {
         .buttonStyle(.plain)
         .foregroundStyle(abs(value) < 0.0005 ? .tertiary : .secondary)
         .disabled(abs(value) < 0.0005)
+        .accessibilityLabel("Reset \(title)")
         .help("Reset \(title)")
       }
       Slider(
@@ -2557,6 +2678,7 @@ private struct ToolbarSlider: View {
         .font(.caption)
       Slider(value: $value, in: range)
         .frame(width: 104)
+        .accessibilityLabel(title)
     }
   }
 }

@@ -1,8 +1,7 @@
 # Features
 
-This inventory describes the native source released as 0.3.0 Beta 1 on
-October 12, 2026, including selective sync, source-folder export, dust repair,
-open-roll recovery, and preview/export improvements. The
+This inventory describes the current native source, including improvements
+to roll browsing and color controls since 0.3.0 Beta 1. The
 [release notes](https://github.com/athoma28/Film-Scan-Converter/blob/main/RELEASE_NOTES.md)
 own the binary-specific feature list. See [Installation](installation.md), the
 [usage guide](how-to-use.md), and
@@ -21,6 +20,8 @@ verification.
   automatic inspect preview is running.
 - A separate thumbnail cache supplies 192px sidebar images. RAW thumbnails use
   embedded JPEGs; the main RAW canvas uses demosaiced previews when available.
+  Two workers fill the sidebar in the background. Rapid navigation cancels
+  pending drafts so the app can start decoding the scan you settle on.
 - Core Image/Metal correction preview with latest-value-wins scheduling and a
   deterministic CPU fallback. Preview sessions are bounded by count and bytes;
   the default count is eight. Full-resolution previews and completed corrections
@@ -39,7 +40,8 @@ verification.
   zoomed GPU inspection renders the visible region from the full source.
   Eligible photographic CPU fallbacks render a bounded overview plus exact
   visible pixels; unsupported paths retain complete rendering. Releasing the
-  gesture publishes exact full-source detail.
+  gesture publishes exact full-source detail. Short keyboard and numeric edits
+  preserve their queued quick preview before that full-detail refinement.
 - Native Fit, momentum pan, cursor-centered pinch, step zoom, and 100% current
   preview pixels. Settled images pan and zoom without repeating corrections.
   Image and editing/dust overlays share the viewport transform.
@@ -81,7 +83,9 @@ verification.
 - **Color & Balance**: temperature, tint, saturation, vibrance, color wheels,
   Shadow Floor, Midtone Level, and Highlight Ceiling beneath the wheels,
   and, on color negatives, foliage recovery, cast cleanup, and color
-  separation. Near-zero holder pixels that invert to clipped highlights are
+  separation. In photographic tone mode, Temperature and Tint taper the shift
+  as a display channel approaches black, preserving detail under strong casts.
+  Near-zero holder pixels that invert to clipped highlights are
   neutralized in both preview and export.
 
 ## Geometry And Calibration
@@ -132,6 +136,11 @@ verification.
   edits; normal quit waits for pending saves.
 - Correction copy/paste and selected/all look application transfer public
   adjustments and preserve destination geometry, film base, and calibration.
+  A factory look, saved preset, or pasted correction applied during first loading
+  waits for the scan's automatic film-base choice and retains its adjustment
+  values. A previously saved Original scan stays Original.
+  Rotation, flip, and detection-threshold edits made during first loading also
+  retain automatic film-base selection.
   Version-one presets migrate to these snapshots; the first save/delete keeps
   the original library as a backup. User film-response profiles retain inversion,
   crossover, density, and display settings.

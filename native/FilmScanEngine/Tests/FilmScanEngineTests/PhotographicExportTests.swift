@@ -20,6 +20,21 @@ struct PhotographicExportTests {
       "harmanphoenixii/DSCF3079.RAF", "harmanphoenixii/DSCF3091.RAF",
     ])
   func fullResolutionTone(relativePath: String) async throws {
+    try await verifyPhotographicExport(relativePath: relativePath, applyWhiteBalance: false)
+  }
+
+  @Test(
+    "White balance agrees across app preview, Metal, and reopened TIFF",
+    .enabled(
+      if: ProcessInfo.processInfo.environment["RUN_PHOTOGRAPHIC_EXPORT_TESTS"] == "1",
+      "set RUN_PHOTOGRAPHIC_EXPORT_TESTS=1 with the six-frame tone-study corpus"),
+    arguments: ["proimage/DSCF5800.RAF", "harmanphoenixii/DSCF3079.RAF"])
+  func fullResolutionWhiteBalance(relativePath: String) async throws {
+    try await verifyPhotographicExport(relativePath: relativePath, applyWhiteBalance: true)
+  }
+
+  private func verifyPhotographicExport(relativePath: String, applyWhiteBalance: Bool) async throws
+  {
     let file = SampleRawCorpus.url(relativePath: relativePath)
     try #require(FileManager.default.fileExists(atPath: file.path), "Missing \(relativePath)")
     let directory = FileManager.default.temporaryDirectory
@@ -51,10 +66,18 @@ struct PhotographicExportTests {
     model.setShadowFloor(0.10)
     model.setMidtoneLevel(-0.10)
     model.setHighlightCeiling(-0.10)
+    if applyWhiteBalance {
+      model.setSemanticTemperature(-100)
+      model.setSemanticTint(-1)
+    }
     model.endEditingGesture()
     try await waitUntil { !model.isRendering }
     #expect(model.parameters.photoAdjustments.schemaVersion == 4)
     let parameters = model.parameters
+    if applyWhiteBalance {
+      #expect(parameters.photoAdjustments.temperatureShiftMired == -100)
+      #expect(parameters.photoAdjustments.tint == -1)
+    }
     let previewSource = try #require(model.decodedImage)
     let preview = try #require(model.previewImage.flatMap(PreviewBitmap.cgImage))
     let expectedPreview = FilmProcessing.correctedPreview(
@@ -105,8 +128,10 @@ struct PhotographicExportTests {
       "exportPixelsSHA256": pixelHash,
     ]
     if let path = ProcessInfo.processInfo.environment["PHOTOGRAPHIC_EXPORT_OUTPUT"] {
-      let destination = URL(fileURLWithPath: path).appendingPathComponent(
-        relativePath.replacingOccurrences(of: ".RAF", with: ""))
+      let cohort = URL(fileURLWithPath: path)
+      let destination =
+        (applyWhiteBalance ? cohort.appendingPathComponent("white-balance") : cohort)
+        .appendingPathComponent(relativePath.replacingOccurrences(of: ".RAF", with: ""))
       try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
       try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         .write(to: destination.appendingPathComponent("report.json"))

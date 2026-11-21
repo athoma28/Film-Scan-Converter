@@ -1,9 +1,6 @@
 import Dispatch
 import Foundation
 
-private func clamp(_ value: Float, _ lo: Float, _ hi: Float) -> Float {
-  min(max(value, lo), hi)
-}
 public enum FilmProcessing {
   static let correctionParallelPixelThreshold = 100_000
 

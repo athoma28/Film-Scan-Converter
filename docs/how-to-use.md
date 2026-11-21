@@ -1,6 +1,7 @@
 # How To Use
 
-This guide describes the native 0.3.0 Beta 1 workflow, released October 12, 2026.
+This guide describes the current native source build. It includes changes to
+roll navigation and white balance made after the packaged beta.
 [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1)
 is the latest release recorded here, including Selective Sync & Paste,
 Original Folders export defaults, Dust & Repair, and open-roll recovery.
@@ -35,6 +36,10 @@ preview and full-sensor detail. You can edit while it loads. When available,
 **Load RAW Preview** requests full-sensor detail directly and cancels an
 in-progress inspect decode. A loading bar marks the first draft; a warning
 identifies an embedded camera JPEG if RAW colour is unavailable.
+
+When you move quickly through a roll, the app cancels drafts for scans you
+have already passed. Pause on a scan to see its corrected draft and then its
+full detail. The sidebar thumbnails can continue filling in while you edit.
 
 Completed full-resolution previews stay in memory as you switch between scans.
 The app also prepares nearby images in the background: sharp previews first,
@@ -128,6 +133,11 @@ within the control's range. Arrow keys on a focused slider, or Up/Down while
 entering a number, make fine adjustments; Shift increases the step tenfold.
 The grading level numbers also accept direct entry. B&W uses an overall Tone curve; color-channel curves
 are for color film types.
+
+On color scans using photographic tone controls, **Temperature** and **Tint**
+ease off where a further shift would push a display color channel below black.
+This helps retain detail in saturated colors. Both sliders still return to
+neutral at zero.
 
 Highlights and Shadows adjust broad bright and dark regions. Whites and Blacks
 focus closer to the ends of the tonal range while retaining the black and white

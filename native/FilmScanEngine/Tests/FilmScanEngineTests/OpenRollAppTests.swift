@@ -207,6 +207,46 @@ struct OpenRollAppTests {
     try await model.flushSettings()
   }
 
+  @Test("Twenty-four sidebar requests leave the final rapidly selected scan free to load")
+  func navigatesDuringLargeThumbnailBatch() async throws {
+    let fixture = try Fixture(count: 24)
+    defer { fixture.cleanUp() }
+    let last = try #require(fixture.files.last)
+    let finalImage = UInt16Image(
+      width: 19, height: 7, channels: 3, pixels: .init(repeating: 32_768, count: 19 * 7 * 3))
+    try finalImage.write(to: last, format: .png, parameters: ExportParameters(format: .png))
+    let model = fixture.model()
+    let gate = ThumbnailGate()
+    defer {
+      for _ in fixture.files { gate.release() }
+      model.closeAllScans()
+    }
+    model.thumbnailPreparationHook = gate.prepare
+    model.importFiles(fixture.files)
+    let requests = fixture.files.compactMap { model.requestThumbnail(for: $0) }
+    try #require(requests.count == fixture.files.count)
+    try await waitUntil { gate.calls >= 2 }
+
+    for _ in fixture.files.dropFirst() {
+      try #require(model.selectAdjacentScan(offset: 1))
+    }
+    try await waitUntil {
+      model.decodedImage?.width == 19 && model.previewImage?.size.width == 19 && !model.isRendering
+    }
+    #expect(model.selection == last)
+    #expect(gate.calls == 2)
+    try await model.flushSettings()
+    let saved = try #require(try fixture.rollStore.load())
+    #expect(saved.selection == last.path)
+    #expect(saved.paths == fixture.files.map(\.path))
+
+    for _ in requests { gate.release() }
+    for request in requests { await request.value }
+    try await waitUntil { !model.isAnalyzingScanStacks }
+    #expect(gate.calls == fixture.files.count)
+    #expect(fixture.files.allSatisfy { model.thumbnail(for: $0) != nil })
+  }
+
   @Test("Closing scans is refused until an active export finishes")
   func closeWaitsForExport() async throws {
     let fixture = try Fixture(count: 1)

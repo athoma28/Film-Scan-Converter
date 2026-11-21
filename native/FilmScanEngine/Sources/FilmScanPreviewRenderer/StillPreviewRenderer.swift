@@ -934,6 +934,12 @@ public final class StillPreviewRenderer: @unchecked Sendable {
       return recovered * (dot(rgb, weights) / max(dot(recovered, weights), 1e-9));
     }
 
+    vec3 photoLinearSRGB(vec3 x) {
+      return vec3(dot(x, vec3(1.6604910, -0.5876411, -0.0728499)),
+        dot(x, vec3(-0.1245505, 1.1328999, -0.0083494)),
+        dot(x, vec3(-0.0181508, -0.1005789, 1.1187297)));
+    }
+
     vec3 protectedColor(
       vec3 rgb,
       float temperatureMired,
@@ -941,9 +947,9 @@ public final class StillPreviewRenderer: @unchecked Sendable {
       float saturation,
       float vibrance,
       float warmHueRecovery,
-      float recoveryTolerance
+      bool modernTone
     ) {
-      rgb = recoverWarmHue(rgb, warmHueRecovery, recoveryTolerance);
+      rgb = recoverWarmHue(rgb, warmHueRecovery, modernTone ? 1e-6 : 0.0);
       const vec3 luminanceWeights = vec3(0.2626983, 0.6780, 0.0593017);
       float luminance = dot(rgb, luminanceWeights);
       if (luminance <= 0.0) return rgb;
@@ -975,6 +981,23 @@ public final class StillPreviewRenderer: @unchecked Sendable {
       float shift = \(ProtectedColorAdjustment.opponentShiftScale) * luminance * highlightProtection;
       float temperatureGreen = -(0.2626983 - 0.0593017) / 0.6780;
       float tintGreen = -(0.2626983 + 0.0593017) / 0.6780;
+      if (modernTone && (temperature != 0.0 || boundedTint != 0.0)) {
+        vec3 direction = photoLinearSRGB(vec3(temperature + boundedTint,
+          temperature * temperatureGreen + boundedTint * tintGreen, -temperature + boundedTint));
+        vec3 base = photoLinearSRGB(neutral + chroma);
+        // A limit beyond the requested shift's knee has no effect.
+        float limit = shift * 2.0;
+        if (direction.r < 0.0) limit = min(limit, base.r / -direction.r);
+        if (direction.g < 0.0) limit = min(limit, base.g / -direction.g);
+        if (direction.b < 0.0) limit = min(limit, base.b / -direction.b);
+        if (limit <= 0.0) shift = 0.0;
+        else if (shift > 0.9 * limit) {
+          float knee = 0.9 * limit;
+          float excess = shift - knee;
+          float margin = limit - knee;
+          shift = knee + margin * (excess / (excess + margin));
+        }
+      }
       chroma += vec3(temperature, temperature * temperatureGreen, -temperature) * shift;
       chroma += vec3(boundedTint, boundedTint * tintGreen, boundedTint) * shift;
 
@@ -1040,9 +1063,7 @@ public final class StillPreviewRenderer: @unchecked Sendable {
         dot(x, vec3(0.0163914, 0.0880133, 0.8955953)));
     }
     vec3 photoDisplay(vec3 x) {
-      vec3 linear = vec3(dot(x, vec3(1.6604910, -0.5876411, -0.0728499)),
-        dot(x, vec3(-0.1245505, 1.1328999, -0.0083494)),
-        dot(x, vec3(-0.0181508, -0.1005789, 1.1187297)));
+      vec3 linear = photoLinearSRGB(x);
       return vec3(photoEncode(linear.r), photoEncode(linear.g), photoEncode(linear.b));
     }
     float photoBend(float x, float amount) {
@@ -1534,7 +1555,7 @@ public final class StillPreviewRenderer: @unchecked Sendable {
           }
           if (useProtectedColor) {
             linear = protectedColor(
-              linear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone ? 1e-6 : 0.0);
+              linear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone);
           }
           rgb = modernTone ? photoDisplay(linear) : displayFromLinear(linear);
         }
@@ -1580,7 +1601,7 @@ public final class StillPreviewRenderer: @unchecked Sendable {
           }
           if (useProtectedColor) {
             linear = protectedColor(
-              linear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone ? 1e-6 : 0.0);
+              linear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone);
           }
           rgb = modernTone ? photoDisplay(linear) : displayFromLinear(linear);
         }
@@ -1603,7 +1624,7 @@ public final class StillPreviewRenderer: @unchecked Sendable {
         }
         if (useProtectedColor) {
           filmLinear = protectedColor(
-            filmLinear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone ? 1e-6 : 0.0);
+            filmLinear, photoTemperatureMired, photoTint, photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone);
         }
         rgb = modernTone ? photoDisplay(filmLinear) : filmNegativeDisplayFromLinear(filmLinear);
         if (isBW) {
@@ -1617,7 +1638,11 @@ public final class StillPreviewRenderer: @unchecked Sendable {
         } else if (filmType == 1.0) {
           rgb = 1.0 - rgb;
         }
-        if (useDyeMixing || useLinearTone || (modernTone && useProtectedColor)) {
+        // Legacy basic B&W becomes a single-channel CPU image, whose semantic
+        // tone stage is a no-op. Keep useLinearTone set: it also suppresses the
+        // legacy integer controls below, preserving saved CPU/export pixels.
+        if ((!isBW || modernTone)
+          && (useDyeMixing || useLinearTone || (modernTone && useProtectedColor))) {
           vec3 linear = displayLinearValue(rgb);
           if (useDyeMixing) {
             linear = filmDyeMixing(
@@ -1634,7 +1659,7 @@ public final class StillPreviewRenderer: @unchecked Sendable {
           }
           if (modernTone && useProtectedColor) {
             linear = protectedColor(linear, photoTemperatureMired, photoTint,
-              photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone ? 1e-6 : 0.0);
+              photoSaturation, photoVibrance, photoWarmHueRecovery, modernTone);
           }
           rgb = modernTone ? photoDisplay(linear) : displayFromLinear(linear);
         }

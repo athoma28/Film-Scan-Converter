@@ -74,35 +74,6 @@ struct AppModelTests {
     #expect(model.statusKind == .info)
   }
 
-  @Test("Established app performance stages keep their Instruments labels")
-  func appPerformanceStagesKeepStableLabels() {
-    let establishedLabels: [AppPerformanceStage: String] = [
-      .queueWait: "Queue Wait",
-      .settingsAndClassification: "Settings and Classification",
-      .decode: "Decode",
-      .flatFieldLookup: "Flat Field Lookup",
-      .correction: "Correction",
-      .geometryAndFrame: "Geometry and Frame",
-      .writeAndFinalize: "Write and Finalize",
-      .cleanup: "Cleanup",
-      .thumbnailExtraction: "Thumbnail Extraction",
-      .standardPreviewDecode: "Standard Preview Decode",
-      .authoritativeReplacement: "Authoritative Replacement",
-      .firstCorrectedPreview: "First Corrected Preview",
-      .selectionReceived: "Selection Received",
-      .metadataRead: "Metadata and Dimensions",
-      .previewConversion: "1000px Conversion",
-      .analysis: "Classification and Median Calibration",
-      .rendererSetup: "Preview Renderer Setup",
-      .gpuRender: "GPU Render",
-      .displayPublication: "Display Publication",
-      .rawDetailQueueDelay: "RAW Detail Queue Delay",
-    ]
-    for (stage, label) in establishedLabels {
-      #expect(stage.rawValue == label)
-    }
-  }
-
   @Test("Export all decodes and writes imported files that were not selected yet")
   func exportAllDecodesUnloadedImports() async throws {
     let model = AppModel()

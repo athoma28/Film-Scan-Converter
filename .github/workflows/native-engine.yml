@@ -1,6 +1,13 @@
 name: Native Engine
 
 on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Native test scope (full still requires opt-in benchmark/input switches)
+        type: choice
+        default: full
+        options: [fast, ui, raw, color, full]
   push:
     paths:
       - ".github/workflows/native-engine.yml"
@@ -38,6 +45,8 @@ jobs:
             developer_dir: /Applications/Xcode.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Check native formatting
         if: matrix.os == 'macos-15'
         run: >-
@@ -49,29 +58,29 @@ jobs:
         run: brew install libraw
       - name: Check RAW decode compatibility boundaries
         run: bash native/test-raw-compatibility.sh
-      - name: Check native numeric-field interaction
+      - name: Check native test selection and result handling
+        run: python3 -m unittest discover -s native/tests -p 'test_run_tests.py' -v
+      - name: Run relevant native regression scopes
+        env:
+          TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          REQUESTED_SCOPE: ${{ inputs.scope }}
         run: |
-          set -o pipefail
-          swift test --package-path native/FilmScanEngine \
-            --enable-code-coverage --no-parallel \
-            --filter AdjustmentValueFieldInteractionTests 2>&1 | tee /tmp/fsc-native-field-ci.log
-          python3 - <<'PY'
-          from pathlib import Path
-          if "Test run with 1 test passed" not in Path("/tmp/fsc-native-field-ci.log").read_text():
-              raise SystemExit("Numeric-field test exited without a completion summary")
-          PY
-      - name: Run native engine regression gate
-        run: |
-          set -o pipefail
-          swift test --package-path native/FilmScanEngine \
-            --enable-code-coverage --no-parallel 2>&1 | tee /tmp/fsc-native-regression-ci.log
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          output = Path("/tmp/fsc-native-regression-ci.log").read_text()
-          if not re.search(r"Test run with [1-9]\d* tests passed", output):
-              raise SystemExit("Native regression exited without a completion summary")
-          PY
+          args=(--enable-code-coverage --output /tmp/fsc-native-tests)
+          if [[ -n "$REQUESTED_SCOPE" ]]; then
+            args+=(--scope "$REQUESTED_SCOPE")
+          elif [[ -n "$TEST_BASE" && ! "$TEST_BASE" =~ ^0+$ ]]; then
+            args+=(--changed-since "$TEST_BASE")
+          else
+            args+=(--scope full)
+          fi
+          python3 native/run-tests.py "${args[@]}"
+      - name: Upload native test selection and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-test-results-${{ matrix.os }}
+          path: /tmp/fsc-native-tests/
+          if-no-files-found: warn
       - name: Report native code coverage
         run: |
           TEST_BINARY=$(find native/FilmScanEngine/.build -path '*/debug/FilmScanEnginePackageTests.xctest/Contents/MacOS/FilmScanEnginePackageTests' -print -quit)

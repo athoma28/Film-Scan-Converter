@@ -43,9 +43,7 @@ struct PresetPreviewTests {
           FilmProcessing.correctedPreview(
             image: source, parameters: tile.recipe.applying(to: parameters), flatField: field
           ).resizedToFit(maxDimension: PresetPreviewRenderer.maximumDimension).makePreviewCGImage())
-        #expect(tile.image.width == expected.width)
-        #expect(tile.image.height == expected.height)
-        #expect(bytes(tile.image) == bytes(expected))
+        try expectPreviewRGBPixelsMatch(tile.image, expected, label: tile.recipe.id)
       }
     }
   }
@@ -61,12 +59,13 @@ struct PresetPreviewTests {
         Issue.record("Analysis strip did not complete")
         return
       }
+      try #require(batch.thumbnails.map(\.id) == LookRecipe.factory.map(\.id))
       for tile in batch.thumbnails.prefix(2) {
         let expected = try #require(
           FilmProcessing.correctedPreview(
             image: source, parameters: tile.recipe.applying(to: parameters)
           ).resizedToFit(maxDimension: PresetPreviewRenderer.maximumDimension).makePreviewCGImage())
-        #expect(bytes(tile.image) == bytes(expected))
+        try expectPreviewRGBPixelsMatch(tile.image, expected, label: tile.recipe.id)
       }
     }
   }
@@ -154,18 +153,24 @@ struct PresetPreviewTests {
       }
       return .completed(new)
     }
+    var completedGenerations: Set<Int> = []
+    store.renderCompletionHook = { completedGenerations.insert($0.sourceGeneration) }
     store.update(first)
     try await waitUntil { gate.started }
     #expect(store.thumbnails.isEmpty)
     store.update(second)
     #expect(store.thumbnails.isEmpty)
     try await waitUntil { store.lastElapsedMilliseconds == 10 }
+    #expect(completedGenerations == [2])
     gate.release()
-    try await waitUntil { gate.finished }
-    // Let the old worker return through its main-actor publication guard.
-    try await Task.sleep(for: .milliseconds(25))
+    // The acknowledgement runs after the old task's publication guard, not
+    // merely after its worker returns or after an estimated scheduling delay.
+    try await waitUntil { completedGenerations.contains(1) }
+    #expect(completedGenerations == [1, 2])
     #expect(store.lastElapsedMilliseconds == 10)
     #expect(store.thumbnails.count == LookRecipe.factory.count)
+    #expect(store.thumbnails.first?.image === new.thumbnails.first?.image)
+    #expect(store.thumbnails.first?.image !== old.thumbnails.first?.image)
     store.update(nil)
     #expect(store.thumbnails.isEmpty)
   }
@@ -184,10 +189,122 @@ struct PresetPreviewTests {
     #expect(!store.isRendering)
     store.update(request(sourceGeneration: 2))
     store.update(nil)
+    store.clear()
     store.update(request(sourceGeneration: 3))
     #expect(probe.count == 1)
     #expect(store.thumbnails.isEmpty)
     #expect(!store.isRendering)
+  }
+
+  @Test("An obsolete over-budget worker discards a newer strip and disables future renders")
+  @MainActor
+  func supersededWorkerTripsBudgetCircuitBreaker() async throws {
+    let gate = PresetPreviewWorkerGate()
+    defer { gate.release() }
+    let probe = PresetPreviewCallCount()
+    let completed = try batch(milliseconds: 10)
+    let store = PresetPreviewStore { request in
+      probe.increment()
+      if request.key.sourceGeneration == 1 {
+        gate.wait()
+        return .budgetExceeded(elapsedMilliseconds: 501)
+      }
+      return .completed(completed)
+    }
+    store.update(request(sourceGeneration: 1))
+    try await waitUntil { gate.started }
+    let newer = request(sourceGeneration: 2)
+    store.update(newer)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(store.lastElapsedMilliseconds == 10)
+
+    gate.release()
+    try await waitUntil { store.disabledForSession }
+    #expect(store.lastElapsedMilliseconds == 501)
+    #expect(store.thumbnails.isEmpty)
+    #expect(!store.isRendering)
+    store.update(nil)
+    store.update(newer)
+    #expect(store.thumbnails.isEmpty)
+    store.clear()
+    store.update(request(sourceGeneration: 3))
+    #expect(probe.count == 2)
+    #expect(store.thumbnails.isEmpty && !store.isRendering)
+  }
+
+  @Test("Closing a roll releases the retained strip and requires a fresh render")
+  @MainActor
+  func clearedStripCannotReusePixels() async throws {
+    let probe = PresetPreviewCallCount()
+    let completed = try batch(milliseconds: 20)
+    let store = PresetPreviewStore { _ in
+      probe.increment()
+      return .completed(completed)
+    }
+    let initial = request()
+    store.update(initial)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(probe.count == 1)
+    store.update(nil)
+    store.clear()
+    #expect(store.thumbnails.isEmpty)
+    #expect(store.thumbnails(for: initial.key).isEmpty)
+    #expect(!store.isRendering)
+
+    store.update(initial)
+    #expect(store.thumbnails.isEmpty)
+    #expect(store.isRendering)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(probe.count == 2)
+  }
+
+  @Test("Temporarily hiding a completed strip reuses its bitmaps without another render")
+  @MainActor
+  func completedStripReuse() async throws {
+    let probe = PresetPreviewCallCount()
+    let completed = try batch(milliseconds: 20)
+    let store = PresetPreviewStore { _ in
+      probe.increment()
+      return .completed(completed)
+    }
+    let initial = request()
+    store.update(initial)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    let original = try #require(store.thumbnails.first?.image)
+    #expect(probe.count == 1)
+
+    for _ in 0..<5 {
+      store.update(nil)
+      #expect(store.thumbnails.isEmpty)
+      #expect(store.thumbnails(for: initial.key).isEmpty)
+      #expect(!store.isRendering)
+      store.update(initial)
+      // Reuse is synchronous, so the strip has no empty frame or worker wait.
+      #expect(!store.isRendering)
+      #expect(store.thumbnails.first?.image === original)
+      #expect(store.lastElapsedMilliseconds == 20)
+      #expect(probe.count == 1)
+    }
+
+    var reframedParameters = initial.parameters
+    reframedParameters.rotation = 1
+    store.update(request(parameters: reframedParameters))
+    #expect(store.thumbnails.isEmpty)
+    #expect(store.isRendering)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(probe.count == 2)
+
+    // The store retains one strip only; returning after a relevant change must
+    // render again rather than revive the invalidated source/settings result.
+    store.update(initial)
+    #expect(store.thumbnails.isEmpty)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(probe.count == 3)
+
+    store.update(request(sourceGeneration: 2))
+    #expect(store.thumbnails.isEmpty)
+    try await waitUntil { !store.isRendering && !store.thumbnails.isEmpty }
+    #expect(probe.count == 4)
   }
 
   @Test(
@@ -317,10 +434,6 @@ struct PresetPreviewTests {
       elapsedMilliseconds: milliseconds)
   }
 
-  private func bytes(_ image: CGImage) -> Data? {
-    image.dataProvider?.data.map { $0 as Data }
-  }
-
   @MainActor
   private func waitUntil(_ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
@@ -354,13 +467,10 @@ private final class PresetPreviewWorkerGate: @unchecked Sendable {
   private let lock = NSLock()
   private let semaphore = DispatchSemaphore(value: 0)
   private var didStart = false
-  private var didFinish = false
   var started: Bool { lock.withLock { didStart } }
-  var finished: Bool { lock.withLock { didFinish } }
   func wait() {
     lock.withLock { didStart = true }
     semaphore.wait()
-    lock.withLock { didFinish = true }
   }
   func release() { semaphore.signal() }
 }

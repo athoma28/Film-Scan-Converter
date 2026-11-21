@@ -1,6 +1,6 @@
 # Performance evidence and next measurements
 
-Reviewed October 2, 2026; entries updated October 12. This index organizes the native performance records;
+Reviewed October 2, 2026; entries updated November 20. This index organizes the native performance records;
 the review itself produced no new benchmarks or image renders. The latest
 implementation and verification reports describe the recorded working tree,
 including uncommitted work. They do not establish what a published app contains.
@@ -18,6 +18,13 @@ and current commands in the
 
 | Record | Status and useful evidence | Limit |
 |---|---|---|
+| [November 20 standard-image decoding](../development/native-macos.md#november-20-2026-standard-image-decoding-and-raw-compatibility) | Full-size and bounded JPEG decoding with matched pixel hashes, orientation checks and peak resident memory | The 24-file decoder probe excludes app scheduling and screen presentation |
+| [November 20 large-roll navigation](../development/native-macos.md#november-20-2026-large-rolls-and-white-balance) | Two sidebar thumbnail workers, cached roll paths and indexed stack membership. Matched 24-RAW imports and selection bursts | App-model publication on one Mac. Sidebar completion and selected-preview latency are timed separately. |
+| [October 22 first-load edits and interaction](first-load-interaction-2026-10-22.md) | Pending classification survives early looks, reset and geometry edits; native-window replay records all Fit/100% cases | Workflow correctness and instrumented interaction evidence. The November 20 follow-up traces the native curve-pointer focus failure |
+| [October 14 geometry and RAW sharpening](geometry-iso-work-2026-10-14.md) | Combined rotation/flip and frame/aspect avoid full-image intermediates; low-ISO RAW sharpening uses bounded row bands with exact original pixels | 28.2%/47.9% geometry-stage and 83.8–85.7% ISO-stage reductions in bounded workloads; variable complete-export timings do not establish a general export gain |
+| [October 14 edit responsiveness](edit-responsiveness-2026-10-14.md) | Pending quick previews survive keyboard/numeric gesture completion; inspector observation and collapsed controls avoid unrelated work | Continuous native-window replay measures model publication; incomplete baseline capture prevents a complete compositor comparison |
+| [October 12 UI follow-up](ui-follow-up-2026-10-12.md) | Curve editing, export cancellation and adaptive action layouts; direct dust-overlay bitmap packing | Overlay stage timings exclude native input, presentation and process memory; no photographic repair-quality claim |
+| [October 12 UI consistency and work reuse](ui-work-reuse-2026-10-12.md) | Native wheel/curve/framing corrections, completed preset-tile reuse, and mask-only brush preparation with exact-output guards | Synthetic stage timings exclude pointer input, mask display, process memory, and compositor latency; appearance captures cover settled minimum-size layouts |
 | [October 12 non-JPEG export](non-jpeg-export-2026-10-12.md) | Fixed Average PNG filter: 20.9–27.1% lower writer medians and 6.2–11.8% lower complete-export medians; exact 16-bit pixels, five preferences, unchanged TIFF and rejected DNG pointer trial | Three 40 MP X-Trans scans through one C-41 profile; warm filesystem; engine timing excludes app queue/UI; PNG file sizes change by −0.061% to +0.496% |
 | [October 11 first detailed cached gesture](detailed-cached-revisit-2026-10-11.md) | Bracketed two-RAW CPU viewport collection: first-revisit publication medians 90.6 ms versus 308.3–311.8 ms; 18 full/overview/detail oracle sets | Three pairs per process; higher physical retention; full release refinement still about one second; broader source cohorts, no isolated causal, Fit, continuous-drag or screen claim |
 | [October 11 eight-RAW byte policy](sustained-byte-capacity-2026-10-11.md) | 32 switches, full-session loss below depth eight and a zero pre-simulation pressure-drop count under the normal 3 GiB policy; exact reuse guards and recovery/release | Unexposed admission reservations; no exact capacity ceiling, older-code comparison or OS-pressure claim; unusually low physical readings preserved without attribution |
@@ -33,8 +40,9 @@ and current commands in the
 The October 2 report records a bounded CPU density-render improvement and a
 synthetic dust-detector improvement. DNG evidence supports a transient writer
 peak reduction; variable writer/stack timings do not establish general
-throughput gains. Thumbnail work placement and stale-stage rejection have
-correctness evidence, with user-visible latency measurements still open.
+throughput gains. The November 20 comparison adds thumbnail concurrency and
+selected-preview publication timings. Native input-to-screen latency during
+large-roll navigation remains open.
 
 ## Measurement questions still open
 
@@ -44,14 +52,15 @@ Select one with the runbook's stopping rule and the roadmap's priorities.
 
 | Question | Existing evidence | Smallest useful next measurement |
 |---|---|---|
-| How much do thumbnail workers help during import while editing? | October 2 worker isolation and exact thumbnail hashes; extraction medians do not show a general gain | Count RAW opens and main-actor blocked time, selected-preview publication/capture latency; include rotated files and metadata failure |
+| How does large-roll navigation feel on screen? | November 20 records 24-RAW import and rapid-selection publication times, completed thumbnail times, and abandoned draft decodes | Measure native input-to-screen latency and compare additional roll sizes, camera models, and slower storage |
 | How much obsolete rendering remains during rapid selection/geometry changes? | October 2 context-invalidation tests preserve single-worker draining and point-edit publication | Correlate invalidated-stage counts, completed-but-unused work, and latest-preview latency in CPU fallback navigation |
 | How far does the cached CPU preparation benefit transfer? | [Committed edits](cpu-revisit-preparation-2026-10-11.md) and [first detailed gestures](detailed-cached-revisit-2026-10-11.md) show bounded two-RAW CPU benefits with higher physical retention; the [eight-RAW collection](sustained-byte-capacity-2026-10-11.md) records eviction under the normal byte policy | Other photographs/machines and continuous gestures with physical/release guards; separate native input and screen presentation from model publication |
 | Can initial photographic conversion improve further? | October 10 bounded workers are already implemented; later three-RAW prepared/fused CPU trial was retired after profile-stage regressions | Inspect ordinary release code and identify a new measured bottleneck before another exact-output experiment |
+| How does parallel low-ISO sharpening transfer to other decode workloads? | [October 14 comparison](geometry-iso-work-2026-10-14.md) preserves three X-T5 RAWs exactly and reduces the ISO stage; high-ISO denoising is unchanged | Other cameras and concurrent preview decodes, with stage identity, cancellation, total latency and physical-memory guards |
 | Can the remaining export writers improve further? | [October 12 PNG implementation](non-jpeg-export-2026-10-12.md) reduces fixed-filter work; DNG pointer packing saved only 2–5 ms and was rejected; default uncompressed TIFF writing was about 0.11 s | Other PNG content/machines and compressed TIFF writing with exact samples/profile, output-size, cleanup and memory guards |
 | Does standard-image writer overlap improve throughput? | September 27 overlap/cancellation tests; RAW intentionally exports sequentially | Matched standard-image format/size cohort with output, cleanup and peak-memory guards |
 | What is settled retained-cache capacity under memory pressure? | [Three-RAW count eviction](sustained-preview-2026-10-11.md) and [eight-RAW byte-policy eviction](sustained-byte-capacity-2026-10-11.md) cover simulated app pressure/recovery and release | Controlled OS pressure and recovery, other machines and explicit admission/native-work instrumentation; keep accepted results separate from cancelled native starts |
-| What is today's interaction/refinement cost after later engine changes? | September 24 compositor-observed setter replay, separate from native pointer input/physical scan-out | Repeat that workload on a frozen current binary, then add native-input timestamps only if needed |
+| What is today's interaction/refinement cost after later engine changes? | [October 22 collection](first-load-interaction-2026-10-22.md) refreshes current native-window evidence and retains substantial captured-rate variation despite similar model latency; the older [October 14 optimization comparison](edit-responsiveness-2026-10-14.md) still has incomplete baseline capture | Isolate captured-rate instability and below-target Fit/100% cases; extend to short edits and native-input timestamps. Current-source capture does not reconstruct the older optimization baseline |
 | What are energy and thermal costs? | No controlled energy study in these reports | Fix power/display/idle conditions and duration after selecting a repeatable latency or memory workload |
 
 The calibrated-color input-lookup idea in the September 28 report is separate

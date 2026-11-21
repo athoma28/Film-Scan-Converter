@@ -6,6 +6,7 @@
 #include "CLibRawShim.h"
 #include "RawDecodeCompatibility.h"
 #include "XTransHomogeneity.h"
+#include "IsoSharpen.h"
 
 #include <libraw/libraw.h>
 #include <dispatch/dispatch.h>
@@ -171,7 +172,13 @@ public:
     explicit FSCRawDecoder(bool fullResolution, bool rawPyCompatibility = false)
         : LibRaw(LIBRAW_OPTIONS_NONE), rawPyCompatibility(rawPyCompatibility),
           xtransPasses(fullResolution && !rawPyCompatibility ? 3 : 1) {
-        if (!rawPyCompatibility) {
+        if (rawPyCompatibility) {
+            callbacks.pre_preinterpolate_cb = [](void *context) {
+                auto *decoder = static_cast<FSCRawDecoder *>(context);
+                fsc_restore_legacy_half_size_phase(&decoder->imgdata,
+                    decoder->libraw_internal_data.internal_output_params.shrink);
+            };
+        } else {
             callbacks.interpolate_bayer_cb = &FSCRawDecoder::rcdCallback;
         }
         callbacks.interpolate_xtrans_cb = &FSCRawDecoder::xtransCallback;
@@ -712,23 +719,12 @@ void isoAdaptiveFilter(libraw_processed_image_t *image, float iso, uint32_t &fla
     const int width = image->width;
     const int height = image->height;
     if (iso < 800.f) {
-        std::vector<uint16_t> previous(width * 3), current(width * 3), next(width * 3);
-        std::memcpy(previous.data(), pixels, previous.size() * sizeof(uint16_t));
-        std::memcpy(current.data(), pixels + width * 3, current.size() * sizeof(uint16_t));
-        for (int row = 1; row < height - 1; ++row) {
-            std::memcpy(next.data(), pixels + (row + 1) * width * 3, next.size() * sizeof(uint16_t));
-            for (int col = 1; col < width - 1; ++col) {
-                for (int c = 0; c < 3; ++c) {
-                    const int i = col * 3 + c;
-                    const double blur = (previous[i] + current[i - 3] + 4.0 * current[i]
-                        + current[i + 3] + next[i]) / 8.0;
-                    pixels[row * width * 3 + i] = static_cast<uint16_t>(
-                        limited(current[i] + 0.18 * (current[i] - blur), 0.0, 65535.0));
-                }
-            }
-            previous.swap(current);
-            current.swap(next);
-        }
+        // Limit contention with another active preview decode. This stage
+        // drains synchronously, just like the original serial filter.
+        const int concurrencyLimit = activeCameraScanDecodes.load() > 1 ? 4 : 8;
+        const int workerBudget = std::min(configuredWorkerCount("FSC_ISO_WORKERS"), concurrencyLimit);
+        const int workerCount = fsc_iso_sharpen_worker_count(width, height, workerBudget);
+        fsc_iso_sharpen_rgb16(pixels, width, height, workerCount);
         flags |= FSC_RAW_PROCESSING_ISO_SHARPEN;
         return;
     }

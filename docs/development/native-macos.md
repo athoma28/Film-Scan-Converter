@@ -4,13 +4,14 @@ This page owns current implementation status, verification, and limitations.
 [Features](../features.md) describes the user tools; the
 [roadmap](../improvements/MacOS-Native-Roadmap.md) owns priority.
 
-**Source status reviewed October 12, 2026 (PDT). The current checkout adds
-selective adjustment transfer, source-folder export defaults, editable dust
-masks, optional saved healing strokes, the October 2 performance changes, and
-open-roll restoration with Close All Scans for the 0.3 workflow, and the
-October 10–11 settings/export/repair guards and cached CPU preparation, plus
-the October 12 lossless PNG writer improvement.**
-The implementation descriptions correspond to the 0.3.0 Beta 1 release source. Verification below is dated evidence, not an
+**Source status reviewed November 20, 2026.** When browsing a large roll, the
+app cancels superseded RAW drafts and fills sidebar thumbnails in the
+background. Standard-image decoding uses less memory, and photographic white
+balance retains saturated detail near the display gamut boundary. The
+[verification summary](#verification-summary) records measured timings, pixel
+comparisons and the native test results.
+The implementation descriptions include checkout work after the 0.3.0 Beta 1
+release source. Verification below is dated evidence, not an
 automatic claim about every later edit. Local RAW tests depend on the untracked
 `sample-raw/` corpus; CI cannot reproduce those cases without it.
 The source-review date identifies documentation inspection; the execution dates
@@ -66,6 +67,13 @@ provenance, rather than describing the current preset menu.
   X-Trans tiles fail the exact-output contract. This is not live RawTherapee parity.
   The [40 MP export benchmark](../performance/40mp-export.md) retains the dated
   stage hashes and oracle evidence.
+- Low-ISO camera-scan sharpening uses bounded independent row bands above the
+  1,048,576-pixel threshold, with original boundary rows captured before writes.
+  At most eight workers run per stage; newly starting stages use at most four
+  when another camera-scan decode is active. Small images and diagnostic
+  `FSC_ISO_WORKERS=1` retain the original serial loop. High-ISO denoising is unchanged.
+  The [October 14 comparison](../performance/geometry-iso-work-2026-10-14.md)
+  records stage gains, exact outputs and variable complete-export timings.
 - The [X-T5 compatibility adapter](raw-decode-compatibility.md) preserves the
   established uncropped source geometry and color conversion under LibRaw
   0.22.2. The newer library's active-area and matrix defaults otherwise change
@@ -145,6 +153,615 @@ version-4 photographic Metal failure does not negate the later September 25 and
 October 2 six-photo passes. Those later passes still do not cover repaired RAW
 exports or independent repeated captures. Use the [performance index](../performance/index.md)
 and [research index](../research/index.md) to find reports by question.
+
+### November 20, 2026 — standard-image decoding and RAW compatibility
+
+Full-size 8-bit RGB input now applies its historical 16-bit sample scaling
+while packing the final BGR array. Grayscale input scales in place.
+Standard previews and sidebar analysis
+read original dimensions from the same ImageIO source. Restoring a full RAW
+session reuses its prepared interaction source without resampling the sensor
+image again on the main actor.
+
+Three paired release trials ran in alternating order in a logged-in macOS
+15.7.9 session. Decoding a 7728 × 5152 JPEG at full resolution took a median
+291 ms before and 196 ms after the change. With a quarter-turn EXIF tag on
+the same compressed photograph, the median went from 640 to 554 ms.
+Median peak process RSS fell by about 79 MB and 80 MB respectively. A pass
+decoding 24 different JPEG previews at 1000 pixels and reading their original
+dimensions went from 1.40 to 1.36 seconds and from 341 to 275 MB peak RSS.
+These timings cover file decoding. All 49 full-resolution JPEGs matched
+their previous pixels and dimensions, as did the 24 bounded previews and
+all eight TIFF orientations at full and bounded resolution.
+
+An earlier candidate read EXIF metadata before creating the full image.
+With normal macOS graphics access this changed 29,626,740 channel samples by
+one 8-bit code on a 39.8 MP upright JPEG. Sandbox decodes concealed the
+difference. Restoring the original ImageIO call order recovered exact pixels
+while retaining the packing improvement.
+
+In the real app-model benchmark, six returns to retained full-resolution RAFs
+published in a median 6.51 ms, with six cache hits and zero full-resolution
+decodes or corrections. Three uncached switches had a median 712 ms and a
+314–1,267 ms range. This run sampled publication at 5 ms intervals. It used
+ten local RAFs and provides a current measurement without a matched timing
+baseline for RAW revisits.
+
+The legacy RawPy profile reproduced all five historical X-T5 half-size pixel
+hashes and dimensions on both LibRaw 0.22.3 and 0.22.2. The [decoder
+compatibility note](raw-decode-compatibility.md) documents the dark-corner
+interpolation case. All five frozen preferred film looks passed fresh renders.
+The standalone comparator passed all 4,224 GPU comparisons within 2/255
+and verified 468 CPU routes. All 84 white-balance cases passed; the GPU
+comparisons in that group were within 1/255.
+
+The hosted curve test now uses one native window for both destinations and
+installs a fresh model and view for each. It checks foreground ownership and
+key-window state across event-loop turns before mouse-down. After the
+preceding native field test, the curve test delivered all 30 events both in
+an ordinary run and after a test-owned window took focus before a gesture.
+Moving focus after the first mouse-down reproduced the archived failure before
+the first drag event. The interrupted case failed, released its held mouse
+sequence and the second case completed. Earlier runs also recorded a key-window
+acquisition timeout and genuine mid-gesture focus losses. The production
+curve editor has the same source hash as in the earlier large-roll run.
+
+An intermediate integrated trace on the shared-window harness confirmed that event 10
+reached the recognizer. Its focus check stopped event 11 during a held drag,
+before the event could reach the editor. The next ownership check found a
+different application in front. The five-knot destination subsequently
+completed all 15 events. A native drag requires uninterrupted foreground
+ownership for the duration of the gesture. Both destinations completed all
+30 events in the integrated rerun on the final decoder build.
+
+The final serialized Swift suite recorded **943 passed, 21 opt-in skips and
+zero failures** in 400 seconds. It included the real app-path and four-loop
+navigation checks, three-RAW export workflow, both previously failing
+RawPy tests and the hosted curve test. All eight 7752 × 5184 photographic
+TIFFs, including two white-balance edits, matched their full-resolution CPU
+renders exactly. The app and Metal previews were within 1/255 of their
+same-source CPU renders. The C11/C++14 compatibility checks, strict Swift
+formatting and documentation link validation passed.
+
+The local release-configuration build uses `38deafe` plus the verified source changes on arm64
+macOS 15.7.9 with Swift 6.1.2. Evidence is under
+`dist/native-followup-2026-11-20/`. The accepted decoder timings and
+reproduction instructions are in `decode/verified-timings.json` and
+`decode/REPRODUCE.txt`. The app-model and Swift results are in
+`verified/app-path.json` and `verified/suite/summary.json`. The focused
+interruption controls are in `curve/shared-window-verification.json`.
+
+### November 20, 2026 — large rolls and white balance
+
+Release builds from `38deafe` plus the existing local changes were compared on
+arm64 macOS 15.7.9 with Swift 6.1.2 and LibRaw 0.22.3. Local evidence and
+reproduction inputs are under `dist/wb-roll-2026-11-20/`.
+
+On import the app now runs two thumbnail workers. File switches reuse the
+roll's ordered paths and a lookup from each capture to its proposed stack.
+In a release probe with 24 standard images and three disabled stack proposals,
+14 thumbnail workers previously entered a held preparation stage at once. The
+new maximum was two. Median time to synchronize 23 direct row selections
+fell from 28.81 to 1.57 ms across seven batches. Both runs selected the same
+files and returned the same stack memberships.
+
+In a separate test, 24 distinct RAFs were imported in each of six fresh app
+models. The probe requested all row thumbnails, waited for the first preview,
+then advanced through 23 scans with 18 ms between requests. Across three
+paired release runs, median import-to-first-preview fell from 328 to 213 ms
+and median synchronous selection work from 1.31 to 0.35 ms. All thumbnails
+finished in 223 ms before and 671 ms after limiting concurrency. From the
+last selection, the first corrected draft took 438 and 472 ms respectively,
+and full detail took 2.46 and 2.45 s. These times measure publication in the
+app model. Native pointer-to-screen latency was outside this probe. The
+`navigation/` reports include every sample, source and input hashes, and the
+release probe.
+
+A follow-up isolated the cost of starting RAW decodes for files the user had
+already passed. Adding a 45 ms cancellable wait when a new cold RAW replaces
+an unfinished initial load reduced median native draft starts from seven to
+three. In three trials per setting with one instrumented executable, time
+from the final selection to its first corrected draft fell from 399 to 245 ms.
+All six first-draft and full-resolution raster hashes matched. The integrated
+app applies that wait only during interrupted cold loads. The instrumented
+comparison is in `navigation/draft-experiment/summary.json`.
+
+The final uninstrumented comparison used three new paired trials with both
+fixes integrated. From the original checkout to the final code, the first
+corrected preview after import went from **242 to 182 ms**, and from the last
+rapid selection to its first corrected draft from **412 to 246 ms**. Its
+full-resolution preview went from 2.12 to 1.92 s. All 24 thumbnails finished
+in 157 and 399 ms respectively. Synchronous selection work fell from 1.11
+to 0.25 ms. See `navigation/final-summary.json` and the individual samples.
+
+With photographic tone, Temperature and Tint could push a linear sRGB channel
+below zero even while the wider Rec.2020 working channels stayed positive.
+Encoding that channel could turn an entire bright pixel black. The CPU and
+Metal paths now ease the requested shift as it approaches that boundary.
+
+The matched production CPU study covers four RAW negatives at 900 px and two
+positive JPEG edits from those scenes at 1200 px, across 13 settings. At −100
+mired and Tint −1, the old render turned 917,462 previously nonblack pixels
+pure black among 4,280,400 positions. The new render introduced zero exact
+black or white channel endpoints at any tested setting. All six neutral renders
+matched byte for byte. Visual review showed wall and rock detail under the
+strong cyan cast. All five frozen preferred looks matched their historical
+hashes. Nineteen of 23 factory-look renders with active white balance changed,
+with a maximum frame-mean RGB difference of 0.0342 on a 0–255 scale and a
+local channel difference as high as 90.9. The color study's `RESULTS.txt`,
+`summary.json`, `factory.json` and `REPRODUCE.txt` retain the measurements
+and the exact source reconstruction.
+
+The full CPU/Metal comparator completed 4,692 cases, with 4,224 GPU comparisons
+within 2/255 and 468 verified CPU routes. The 84 white-balance cases were
+within 1/255 on the GPU. In the six-photo tone gate and two additional
+white-balance exports, every 7752 × 5184 TIFF matched its three-pass CPU render
+exactly. On both white-balance photos the app and Metal previews were within
+1/255 of their same-source CPU render. The three-frame export workflow and
+four-loop retained-preview navigation gate also passed.
+
+The final serialized release run selected 964 tests. It recorded 939 passes,
+22 opt-in skips and three failing tests. The native curve-pointer test lost its
+active window during a held drag, including on two standalone rechecks. It
+passed in the preceding full run. Its first failing case uses standard PNG inputs.
+The two other failures were RawPy compatibility checks. On the pre-change and updated
+binaries, LibRaw 0.22.3 produced identical half-size pixels for DSCF2819 and
+DSCF2833, differing from the frozen hashes. Running the same updated benchmark
+against the archived LibRaw 0.22.2 library reproduced both frozen hashes.
+These cases use the separate RawPy-compatible decoder. The production
+camera-scan byte-identity gates and C/C++ compatibility checks passed. See
+`final-native-tests/summary.json`, `final-key-window-trace.log`,
+`half-size-{baseline,candidate,older-lib}.json`, `comparator.log` and
+`final-photographic/` in the local evidence directory. The final engine also
+reproduced the proxy study's endpoint counts and five preference checks after
+source formatting. Strict Swift formatting and documentation link checks passed.
+
+### October 28: closing the three remaining coverage gaps
+
+This follow-up starts from the October 27 audit's preserved working tree at
+`38deafe37e4f87bf9c4ef05582fcfc73e3cf55b5`. It addresses the three limitations
+recorded below without changing rendering, curve editing or preset scheduling
+behavior:
+
+- Stale preset completion uses an optional main-actor acknowledgement after the
+  worker has drained and the publication decision has finished. The test waits
+  for both generations and verifies that the newer bitmap remains, replacing the
+  25 ms scheduling guess. The callback is the only production-code addition.
+- The native curve test first selects an endpoint and requires the midpoint's
+  rendered emphasis to disappear. An occupied-column click must restore that
+  emphasis while preserving all knots. It waits for visible selection transitions
+  within the existing deadline and retains both stale-source destination cases.
+- The wheel test renders the complete production control at compact and roomy
+  widths. It checks cardinal colors, white center, radial saturation, disk size,
+  and actual marker position and attribution. This replaces the isolated gradient
+  reconstruction and retains the independent pure geometry checks.
+
+The first focused run passed the preset and wheel checks, but both curve cases
+failed their new deselection assertion. A later full capture was black after a
+small-region host capture. The test now snapshots the whole host before cropping the
+bitmap, and waits for the observable selection transition instead of assuming
+single-click recognition has completed after a fixed settle. Independent review
+also caught and repaired a marker oracle that could accept swapped positions.
+
+A temporary combined fault-injection run disabled stale-result rejection and
+occupied-column selection, reversed the production wheel gradient, and swapped
+the production marker hues. The corresponding timing/bitmap, selection, hue and
+marker-attribution assertions all failed; both curve cases reached the new
+selection check. The three production files were restored byte-for-byte before
+the final build. The later style-only closure adjustment preserves the predicate;
+the final marker chroma boundary leaves room around the observed colored disk
+while still rejecting the recorded white-marker fault values.
+
+Final release validation on arm64 macOS 15.7.9, Swift 6.1.2, with normal graphics:
+
+- Full scope: **959 discovered/selected, 933 passed, 25 intentional skips,
+  one failure, 170.135 s**. The five-knot curve case lost its active/key window
+  during a held drag; the test correctly rejected that input. No other method
+  failed. This full run is not reported as a pass.
+- The complete fast/UI cohort then passed on the **same source and build**:
+  **897 passed, no skips or failures, 38.950 s**, including both curve cases and
+  all three strengthened coverage areas. All 390 source/package/fixture hashes
+  match both final runs. Neither run enabled curve tracing.
+- The fault-injection run recorded the expected failures for all four faults.
+  Independent review covered completion ordering, capture coordinates and
+  selection contrasts, complete-control rendering and marker attribution.
+- Strict recursive Swift formatting, documentation links and whitespace pass.
+  An earlier full run interrupted to fix two closure-call style violations is
+  retained separately and is not counted as a pass.
+
+The three coverage gaps are closed. Native focus interruptions can still fail a
+held-input precondition; the passing rerun does not establish their elimination.
+Performance, photographic/export opt-ins and release packaging were not enabled.
+The separate CPU/Metal comparator and C++ compatibility gate were not rerun:
+engine, renderer, RAW and writer sources are unchanged by this follow-up.
+Rendered controls and selection transitions were inspected; temporary PNGs are
+retired after verification, with hashes and a receipt retained.
+
+Reproduction commands and capture switches are in the
+[test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md).
+Fresh results and source provenance are retained under
+`dist/test-coverage-gaps-2026-10-28/`.
+
+### October 27: test coverage audit and legacy monochrome parity
+
+This audit follows the cleanup below at `38deafe37e4f87bf9c4ef05582fcfc73e3cf55b5`
+plus the preserved working tree. It strengthens eight test files rather than
+deleting intentionally layered coverage. Engine writers, app destination and
+cancellation behavior, independent readers, saved-store recovery, and app recovery
+remain distinct checks.
+
+Concrete gaps addressed:
+
+- LZW previously checked dimensions without checking samples or compression;
+  PNG overwrite reused identical content; large packing sampled four pixels.
+  The tests now require exact LZW pixels/tag, different replacement PNG pixels
+  and dimensions, staging cleanup, and every packed RGB8/RGB16 pixel.
+- Preset bitmap comparisons could accept two missing providers and included row
+  padding. They now use validated visible RGB and require the factory inventory.
+  A gated obsolete worker must still trip the session budget breaker.
+- Failed-save recovery now exercises retry both before and after new deltas,
+  preserving untouched failed settings and edited markers. Both prior and new
+  scenarios remain after independent review caught an accidental replacement.
+- Wheel geometry has independent cardinal expectations, supplementing inverse
+  round trips. Hosted numeric entry checks untouched precision, invalid Return
+  recovery and stale bound values. Curve input retains both removed-child and
+  valid-index source changes, accepts two drag samples, and verifies Undo/Redo.
+- Runner tests exercise CLI scope unions, actual command exclusions,
+  serial/coverage flags and read-only plans. Four in-memory runner mutations
+  were rejected; the production runner was not modified.
+
+The dimension-only all-film renderer smoke check concealed a real mismatch.
+Complete RGB comparison failed at **22/255** for basic legacy B&W with migrated
+tone parameters. CPU/export converts this path to one channel and bypasses its
+semantic tone stage; the GPU had applied that stage. The only production change
+gates that GPU stage to match the existing CPU pixels. A focused boundary test
+retains explicit version-one integer controls and modern, enabled power-law and
+calibrated monochrome tone behavior, with the existing **2/255** parity limit.
+CPU processing, saved defaults, RAW decoding, and export writers are unchanged.
+
+An intermediate full run also reproduced the previously recorded curve-pointer
+timeouts. An isolated process returned zero before any completion summary and
+is not a pass. Subsequent unbuffered tracing showed dispatched events completing
+while the window was inactive/non-key, with no new gesture callback. The harness
+now restores focus before each new gesture, requires it for every dispatched
+event, and sends cleanup mouse-up before removing an interrupted host. It retains
+all geometry assertions and deadlines. Opt-in tracing and per-case captures are
+documented in the [test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md).
+This diagnoses the observed focus loss, not every historical native-loop failure.
+
+Final release validation on arm64 macOS 15.7.9, Swift 6.1.2, with normal graphics:
+
+- Full scope with curve tracing: **959 discovered/selected, 934 passed,
+  25 intentional opt-in skips, zero failures, 171.152 s**. All 390 native source,
+  package and fixture hashes match the final run.
+- Final fast/UI scope without tracing: **897 passed, no skips or failures,
+  34.382 s**, including both native curve-pointer cases.
+- Runner unit tests: **14 passed**; the four orchestration mutations each caused
+  assertion failures without modifying production files.
+- Full CPU/Metal comparator: **4,608/4,608 cases**, 4,164 GPU comparisons,
+  444 expected CPU routes, zero failures, maximum channel error **2/255**.
+- Fresh production CPU preference replay: **five of five** frozen settings/PNG
+  hashes match, using the three named RAWs and historical medians. Source/input
+  hashes remained unchanged. Temporary generated images were removed after
+  verification; manifests, checks, provenance and a retirement receipt remain.
+
+Independent review covered test effectiveness, retained scenarios, the narrow
+renderer exception and native input cleanup. Strict recursive Swift formatting,
+documentation links and whitespace checks pass. Ignored
+`dist/test-coverage-audit-2026-10-27/` retains baseline/final snapshots, the isolated
+audit patch, source hashes, mutation evidence, earlier failures and final logs.
+
+Remaining limits: the stale preset-success test still uses a 25 ms wait without
+a task-drain acknowledgement; occupied-column clicks establish no insertion but
+do not observe selection; the hue test renders the shared gradient rather than
+the complete wheel. No exhaustive coverage percentage is claimed. Timing,
+sustained-memory, six-photo full-resolution, repaired-RAW, packaged-app and release
+gates were not rerun. The fresh preference replay does not establish Metal or
+full-resolution photographic quality; those remain separate contracts.
+
+### October 27: clean-code and redundancy sweep
+
+The sweep starts from `38deafe37e4f87bf9c4ef05582fcfc73e3cf55b5` plus the
+existing working tree, preserved separately from this change. It covers app
+workflow, view, cache/persistence, and engine utility code. Six production files
+change: export jobs now keep source, frozen writer options/destination, and timing
+state together; initial and appended jobs share construction. Batch results use
+request-indexed slots instead of a completion-index set and final sort. Curve
+drawing drops two redundant sorts and shares channel setter dispatch. Cache
+clearing filters entries and LRU order once, preset deletion uses its removal
+count instead of a preliminary scan, and an unused file-private clamp is removed.
+
+The distinct persistence recovery paths, renderer ownership/locking, color
+defaults, pixel arithmetic, RAW decoding, and image geometry remain unchanged by
+this sweep. These are bounded reductions in repeated work and state duplication;
+no comparative latency or memory improvement is claimed.
+
+On arm64 macOS 15.7.9 with Swift 6.1.2 and normal graphics access:
+
+- Fast release profile: **888 passed, no skips or failures, 32.691 s**.
+- Full release scope: **956 discovered/selected, 931 passed, 25 intentional
+  opt-in skips, zero failures, 192.777 s**. This includes hosted native curve
+  interaction, real RAW, and photographic-reference cases. All 390 source,
+  fixture, and package hashes match the compiled fast/full source.
+- Separately enabled three-frame RAW roll: **one passed, no skips/failures,
+  18.002 s**. Fuji DSCF2833/2851/2856 exercised saved look transfer, preview
+  comparison, selected export and re-export: three TIFFs reopened and removed,
+  two authoritative decodes, one retained-decode hit, unchanged source hashes.
+- Full CPU/Metal comparator: **4,608/4,608 cases**, 4,164 GPU comparisons and
+  444 expected CPU routes, no failures, maximum channel error **2/255**.
+- C/C++ compatibility and strict recursive Swift formatting passed. Independent
+  review found no actionable regression in queue snapshots, contact-sheet state,
+  cancellation/drainage, timing intervals, or indexed-result ordering. The lead
+  separately reviewed the curve, cache, preset, and dead-code edits.
+
+Added assertions cover active/pending export indicators, cancellation gaps around
+completed jobs, retained raster identity/byte accounting and later eviction, and
+missing preset deletion without legacy migration or backup. Existing commands
+remain in the [test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md).
+Ignored `dist/clean-code-sweep-2026-10-27/` retains the pre-sweep snapshot,
+isolated `sweep-only.patch`, source hashes, review checkpoint, and complete logs.
+Documentation links and whitespace checks pass. MkDocs is unavailable locally.
+The six-photo full-resolution output study, repaired-RAW output study, timing and
+sustained-memory benchmarks, hands-on packaged-app review, and release packaging
+were not rerun. No release or photographic-quality claim follows from this cleanup.
+
+### October 22: scoped native regression
+
+The native test runner now keeps a broad fast base and adds explicit RAW,
+photographic-reference, native UI and benchmark scopes. The
+[test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md#native-regression)
+owns the commands and selection policy. SwiftPM discovery validates every
+excluded method; new unlisted tests run in the base. Changed-file selection is
+conservative for shared helpers, fixtures and unknown native infrastructure.
+CI uses that selection on macOS 14/15, records scope/log artifacts and runs native
+numeric entry once when relevant. Full Swift runs and separate acceptance gates
+remain available; selection does not automatically enable opt-in measurements.
+
+The cleanup removes one literal diagnostic-label dictionary test with no
+repository consumers; it did not validate the independently emitted signposts.
+Workspace tests now inspect the currently hosted preview after each transition
+instead of requiring the same view object. All prior zoom, pan, dimensions,
+inspector-width and page assertions remain. Purposeful pixel, saved-setting,
+cache invalidation and work-reuse contracts are retained. Production app/engine
+code is unchanged by this test-setup pass.
+
+Local release validation on the same Mac16,7/macOS 15.7.9/Swift 6.1.2 environment:
+
+- Final fast-profile run: **887 passed, no skips/failures, 23.707 s** of test
+  execution (first run: **24.054 s**). The initial build took **157.96 s**;
+  test selection does not reduce the current single target's compilation work.
+- Full scope: **955 discovered/selected, 930 passed, 25 intentional opt-in skips,
+  zero failures, 178.331 s**. Native curve interaction passed this run, with its
+  assertions unchanged. Earlier failures remain unexplained; this pass does not
+  establish that the intermittent behavior is fixed.
+- The runner's **12 Python regression tests** pass, covering exact exclusion
+  boundaries, newly added tests, helper/unknown-path selection, stale selectors,
+  partial execution and false-green process/completion combinations.
+- Strict recursive Swift formatting, workflow YAML parsing, documentation links
+  and whitespace checks passed. Independent review covered cohort selection,
+  CI integration and the assertion cleanup. The GitHub-hosted jobs have not been
+  run from this working tree.
+
+Evidence is retained in ignored `dist/test-setup-2026-10-23/`, including selected
+inventories, commands, source fingerprints and full logs. Initial runner reports
+exposed two skip-parsing edge cases (a test title containing “skipped,” and
+Swift's reason-free `skipped.` form). Both are covered by regression tests; the
+original full-run summary remains alongside `result-reparsed.json` from the
+final parser, preserving the original log and execution provenance. No RAW,
+photographic or release acceptance is inferred from a fast-profile pass.
+
+### October 22: first-load edits and native interaction
+
+The [workflow and interaction follow-up](../performance/first-load-interaction-2026-10-22.md)
+continues the existing dirty `38deafe` checkout. Factory looks, named presets,
+full paste and Reset Adjustments retain pending film-base initialization during
+first loading. Early rotation, flip and detection-threshold edits preserve the
+automatic classification and recommended look. Saved/explicit Original remains
+intentional. The production change is confined to `AppModel.swift`; rendering
+algorithms, recipes and the preference ledger are unchanged.
+
+On Mac16,7, 48 GiB RAM, macOS 15.7.9, Swift 6.1.2 and LibRaw 0.22.2:
+
+- Initial complete release suite: **954 tests, 928 passed, 25 intentional skips,
+  one failure, 566.682 s**. The native curve-pointer test timed out starting its
+  second drag. An isolated initial-binary recheck failed starting the fresh drag
+  on the second scan (**7.718 s**), despite correct visible endpoint placement.
+- Complete release suite on the final production source: **956 tests, 930 passed,
+  25 intentional skips, one failure, 307.375 s**. All 18 new first-load argument
+  scenarios passed, including displayed RGB and Undo/Redo. The same curve-pointer
+  test still failed starting its second drag. This is not a green full suite;
+  its existing assertions remain intact.
+- The initial-source recipe reproducer failed pending-state, film-base and
+  density-control checks. An intermediate focused run exposed overly strict
+  new-test expectations for transient measured medians; serialization deliberately
+  omits those values. The corrected checks compare all persisted fields exactly
+  and verify displayed pixels again after Redo.
+- After the full run, independent review strengthened only the new tests:
+  classified-negative Redo requires exact parameters, including measured medians;
+  only Original normalizes that transient field. The final focused workflow
+  recheck passed **48 tests, zero skips/failures, 1.361 s**. Production source
+  remained unchanged. Separate full-suite and final-test fingerprints preserve
+  this distinction.
+
+
+- Three native-window replay arms passed their refinement and model-release
+  assertions (**36 cases total**), but captured update rates varied substantially.
+  All samples, including the weak first final-source run, remain in the report;
+  this is not a performance improvement claim.
+- The real Fuji RAW roll and independent output-viewer gates passed **two tests,
+  25.469 s**. Three exported TIFFs reopened successfully; two authoritative
+  decodes and one retained hit were observed, with source hashes unchanged.
+- CPU/Metal comparator: **4,608/4,608 cases**, including **4,164 GPU comparisons**
+  within 2/255 and **444 explicit CPU routes**, with zero render failures. This
+  synthetic gate does not establish photographic acceptance.
+- RAW C++ compatibility passed, including X-Trans homogeneity and **7,416 ISO
+  sharpening cases**. Strict Swift formatting and documentation links passed;
+  MkDocs was unavailable, so no strict site build is claimed.
+
+Independent source review covered initialization, history, persistence/export
+resolution and the new test oracles. Full logs, source snapshots and fingerprints
+are retained in ignored `dist/autonomous-roadmap-2026-10-22/`. Photographic
+judgment, real repeated captures and distribution acceptance remain open.
+
+### October 14: geometry buffers and low-ISO sharpening
+
+The [performance follow-up](../performance/geometry-iso-work-2026-10-14.md)
+continues the existing dirty `38deafe` checkout. Rotation plus flip and frame
+plus aspect padding copy into one final image; low-ISO RAW sharpening uses
+bounded row bands with original boundary rows. Defaults, high-ISO denoising,
+saved settings and prior UI work are preserved. Matched synthetic geometry
+stages take 28.2%/47.9% less time with lower process peaks; the three-RAW ISO stage
+takes 83.8–85.7% less time. Complete-export timings vary, including an initial
+slower Lucky result; bounded repeats do not reproduce a consistent slowdown.
+These are stage improvements, not an app-wide or general export multiplier.
+
+On Mac16,7, 48 GiB RAM, macOS 15.7.9, Swift 6.1.2 and LibRaw 0.22.2:
+
+- Complete release run: **954 tests, 926 passed, 25 intentional skips, three
+  failures, 197.036 s**. Numeric-field, curve-pointer and collapsed-inspector
+  tests time out waiting for active/key native windows. Isolated candidate and
+  frozen-baseline rechecks repeat the same three failures, with
+  `appActive=false`/`windowKey=false`. This is not a green full-suite result;
+  no existing UI tests were changed to accommodate this session.
+- Focused geometry and real-RAW byte-identity run: **8 tests, 7 passed, one
+  intentional benchmark skip, zero failures, 17.067 s**. The geometry oracles
+  cover 2,952 cases, including shared dimension prediction.
+- C/C++ compatibility passes, including **7,416** original-order sharpening
+  cases; final address/undefined-behavior sanitizer checks pass.
+- **36 JPEGs** across the initial/repeat timing cohorts and **30 TIFFs** across
+  the determinism cohort match their respective baseline hashes exactly.
+  All eight recorded stage boundaries agree for the TIFF cohort. Generated
+  exports are removed after hashing.
+- Comparator: **4,608/4,608**, comprising 4,164 GPU comparisons within 2/255
+  and 444 explicit CPU routes. All **five** preferred looks freshly match the
+  unchanged ledger. Strict Swift formatting and documentation checks pass.
+
+The app was compiled and linked by the release build. Source snapshots,
+fingerprints, all measurements, initial failures, bounded rechecks and limitations
+are retained in ignored `dist/performance-followup-2026-10-14/`. Photographic
+acceptance, native input/screen latency, high-ISO/other-camera performance,
+concurrent-decode throughput and distribution checks were not completed here.
+
+### October 14: edit responsiveness
+
+The existing UI working tree on `38deafe` now preserves a pending quick preview
+when a keyboard/numeric gesture ends in the same main-actor turn, then refines
+through the existing serial worker. New contexts supersede deferred work, and
+unchanged subsequent gestures preserve the refinement obligation. Inspector
+headers/pages/Develop sections observe independently; clipping publication does
+not reconstruct tone controls, and collapsed sections defer control construction.
+Only `AppModel.swift` and `ContentView.swift` production sources change in this
+pass; engine, renderer, fixtures, and prior UI work are preserved.
+
+On Mac16,7, 48 GiB RAM, macOS 15.7.9, Swift 6.1.2 and LibRaw 0.22.2:
+
+- Complete release suite: **951 tests, 927 passed, 24 intentional skips, zero
+  failures, 225.049 s**. The app was compiled and linked by the release build.
+- Enabled native-window replay: **2 tests passed, 40.857 s**, with twelve
+  real-RAW cases, full final rasters and model release. Median edit-to-model
+  publication improves **23.226 → 18.643 ms at Fit** and **24.763 → 20.748 ms
+  at 100%**. Preserving the last quick frame adds about **15 ms** before exact
+  model refinement. Actual gesture duration still exceeds the planned 120 Hz
+  input cadence.
+- Isolated inspector regression: **2 tests passed, 2.037 s**. Separate light
+  workspace regression: **3 tests passed, 3.424 s**. Dark/light minimum-size
+  captures and tests retain viewport identity, zoom/pan, and inspector width.
+- Recursive strict Swift formatting, public documentation links and whitespace
+  pass. Native source/test/fixture fingerprint:
+  `6e819e3400f688591c557c79f09746ccbf1ec6aeb25abca33d232db1a7bc8104`.
+
+The baseline's capture misses gesture revisions in two cases, preventing a
+complete compositor comparison; its internal model timings remain available.
+Final capture covers all twelve cases. Earlier focused failures exposed test
+accessibility, window-activation, and bitmap-padding assumptions; the repaired
+tests pass in the complete suite. The full comparator, photographic/preference
+galleries, physical keyboard latency, and packaged release were not rerun.
+See [the report](../performance/edit-responsiveness-2026-10-14.md) for matched
+workload details, all failures, refinement tradeoffs, and reproduction commands.
+
+### October 12: second native UI loop
+
+The follow-up on the working tree at `38deafe` improves curve insertion and
+native point dragging, source/channel gesture cancellation, narrow export action
+layouts, export cancellation feedback and import availability. Full source paths
+remain available on filename hover. Dust overlays pack directly into their final
+RGBA bitmap without the previous normalized UInt16 temporary or discarded brush
+count; geometry and bitmap bytes remain unchanged.
+
+Final native package/source/test/fixture fingerprint:
+`f1de1ba253dcb97a0ab4337b2c6ad78a1e6882af1c1c17061ee6400f4ee09e71`.
+On arm64 macOS 15.7.9 (24G830), Swift 6.1.2 and LibRaw 0.22.2, with normal
+macOS graphics access:
+
+- Complete release regression: **943 tests, 921 passed, 22 intentional skips,
+  zero failures, 173.001 s**, using committed fixtures and available default
+  local RAW checks. The release build compiled and linked the app.
+- Separate light workspace check: **3 tests, zero skips/failures, 3.299 s**.
+  Single-scan and 12-scan selected-roll layouts preserve native preview identity,
+  200% zoom/pan and a 345-point inspector at 980 × 640 points.
+- Enabled dust-overlay measurement: **1 test, zero skips/failures, 0.337 s**.
+  Ten alternating-order pairs per case produced identical bitmap bytes:
+  unframed preparation medians **3.376 → 0.705 ms**; combined framing
+  **14.526 → 12.530 ms**. These exclude painting, AppKit wrapping, native input,
+  presentation and process memory. The unframed path avoids a 5.35 MiB temporary
+  normalization allocation; no process-memory reduction is claimed.
+- Recursive strict Swift lint, public documentation links and whitespace pass;
+  the native source fingerprint stayed unchanged through all final runs.
+
+Earlier attempts exposed an input edited during compilation, restricted AppKit
+activation, and two native-test layout assumptions. The first full run then had
+one curve-test timeout from reusing graph coordinates after its layout changed.
+The test now reads the new rendered bounds and separates native event turns;
+all final checks pass. Strict MkDocs rendering was unavailable because the tool
+is not installed. The full standalone comparator, extended photographic and
+preference studies, real VoiceOver actions and packaged-app checks were not run.
+See the [follow-up evidence](../performance/ui-follow-up-2026-10-12.md) for raw
+logs, captures, source snapshots and measurement boundaries.
+
+### October 12: native UI consistency and work reuse
+
+The 30-minute native UI loop on the working tree at `38deafe` corrected the
+grading wheel's displayed hue direction and marker/pointer radius, unified curve
+numeric entry, grouped Reset All into one persisted undo step, kept framing
+titles readable in narrow inspectors, and aligned crop/straighten details in
+screen units. Icon actions and disclosure state have explicit accessibility
+names; busy actions retain their titles. Preset tiles reuse one completed
+bitmap-only strip through temporary hiding and release it when the roll closes.
+Brush dabs no longer resample full RGB scans solely to read mask dimensions;
+detection preparation runs on the existing worker.
+
+Final native source/test/fixture fingerprint:
+`5b0ecf03af4e276ff66b5795715dd726366274614c9f8084eca2d5eb240cc45e`.
+On arm64 Mac16,7 with 48 GiB RAM, macOS 15.7.9 (24G830), Swift 6.1.2 and
+LibRaw 0.22.2, using normal graphics access:
+
+- Complete release regression passed **933 tests: 912 passed, 21 intentional
+  skips, zero failures, 160.907 s** after compilation. Default committed
+  fixtures and available local RAW checks were used.
+- The all-page workspace test retained native viewport identity, 200% zoom,
+  pan, and a 345-point inspector at 980 × 640 points. A separate light run
+  passed **3 tests, zero skips/failures, 1.353 s**; all four inspector pages were
+  visually inspected in dark and light appearance.
+- The enabled synthetic work-reuse measurement passed **1 test, zero skips or
+  failures, 0.673 s**. Existing-mask preparation/dab medians were **6.509 ms
+  versus 0.268 ms**, with exact masks. A retained reveal avoided a **40.509 ms**
+  complete strip calculation and started no renderer; its update median was
+  **0.009 ms**. These are isolated preparation/store stages, excluding decode,
+  mask display, native input, compositor presentation, and process memory.
+- Recursive strict Swift formatting, public documentation links, and whitespace
+  checks passed. Final native source hashes remained unchanged through the
+  complete suite, light workspace check, and measurement.
+
+The first complete run exposed one test-host failure in an added button-title
+assertion: SwiftUI hosts Label text outside NSButtonCell. The unsupported
+assertion was removed after a native probe, and the final full suite passed.
+Settled captures validate label fitting; busy transitions, native curve dragging,
+and curve-specific draft cancellation were not directly dispatched. Shared
+numeric-field native interaction and the actual Reset All action have separate
+regressions. The standalone full comparator, extended photographic/preference
+studies, and packaged/distributed-app gates were not rerun.
+See the [complete UI work-reuse evidence](../performance/ui-work-reuse-2026-10-12.md)
+for raw samples, source snapshots, failures and reproduction commands.
 
 ### October 12: 0.3.0 Beta 1 release-source verification
 

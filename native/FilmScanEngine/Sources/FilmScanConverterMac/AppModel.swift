@@ -21,7 +21,7 @@ private final class PreviewMemoryPressureSourceHandle: @unchecked Sendable {
 @Observable
 final class AppModel {
   private(set) var files: [URL] = [] {
-    didSet { persistOpenRoll() }
+    didSet { persistOpenRoll(filesChanged: true) }
   }
   var selection: URL? {
     didSet { persistOpenRoll() }
@@ -50,7 +50,14 @@ final class AppModel {
 
   private(set) var thumbnailImages: [String: NSImage] = [:]
   private(set) var thumbnailLoadingPaths: Set<String> = []
-  private(set) var detectedScanStacks: [DetectedScanStack] = []
+  private(set) var detectedScanStacks: [DetectedScanStack] = [] {
+    didSet {
+      detectedStacksByFile = detectedScanStacks.reduce(into: [:]) { index, stack in
+        for member in stack.members { index[member.standardizedFileURL] = stack }
+      }
+    }
+  }
+  private var detectedStacksByFile: [URL: DetectedScanStack] = [:]
   private(set) var enabledScanStackIDs: Set<String> = []
   private(set) var scanStackModes: [String: ScanStackMode] = [:]
   private(set) var isAnalyzingScanStacks = false
@@ -81,6 +88,7 @@ final class AppModel {
   private(set) var previewSourceKind: PreviewSourceKind?
   private(set) var exportParameters = ExportParameters()
   private(set) var isExporting = false
+  var isCancellingExport: Bool { isExporting && exportWasCancelled }
   private(set) var isExportingContactSheet = false
   private(set) var lastContactSheetURL: URL?
   private(set) var exportProgressCurrent = 0
@@ -255,7 +263,7 @@ final class AppModel {
       } catch {
         openRollStatus = "The previous roll could not be restored. Its saved file has been kept."
       }
-      lastSubmittedOpenRoll = openRollState
+      lastSubmittedOpenRoll = openRollSnapshot(filesChanged: true)
       openRollPersistence = OpenRollPersistence(
         save: { try openRollStore.save($0) },
         onCompletion: { [weak self] revision, result in
@@ -322,6 +330,9 @@ final class AppModel {
   var canvasSnapshotWorkIsActive: Bool { canvasSnapshotTask != nil }
   /// Synthetic tier injection for navigation tests; production uses LibRaw.
   var rawPreviewSessionDecoder: (@Sendable (URL, PreviewSourceKind) throws -> CachedPreviewSession)?
+  @ObservationIgnored var waitForInterruptedRawDraft: @MainActor () async throws -> Void = {
+    try await Task.sleep(for: .milliseconds(45))
+  }
   let previewMemoryByteLimit: Int
   @ObservationIgnored private var previewMemoryPressureSource: PreviewMemoryPressureSourceHandle?
   /// Counts cache-drop handler calls from every origin, including OS notifications.
@@ -350,16 +361,7 @@ final class AppModel {
 
   private var previewRenderer: StillPreviewRenderer?
   private var continuousEditCPUPreparation: CPUPreviewPreparationCache?
-  private var continuousEditPreviewSource: UInt16Image? {
-    didSet {
-      continuousEditCPUPreparation = continuousEditPreviewSource.map {
-        CPUPreviewPreparationCache(
-          image: $0,
-          analysisImage: previewSource?.resizedToFit(maxDimension: Self.analysisPreviewMaxDimension)
-        )
-      }
-    }
-  }
+  private var continuousEditPreviewSource: UInt16Image?
   private var continuousEditPreviewRenderer: StillPreviewRenderer?
   private var continuousEditPreviewNeedsRefinement = false
   private var isPreviewingUncroppedCanvas = false
@@ -370,6 +372,15 @@ final class AppModel {
   private var predecodeTask: Task<Void, Never>?
   private var previewWorkRevision = 0
   private var thumbnailTasks: [String: Task<Void, Never>] = [:]
+  // Each actor runs one synchronous extraction at a time. Sidebar rows and
+  // stack discovery share these two utility workers across roll changes.
+  private actor ThumbnailWorker {
+    func prepare(_ url: URL, hook: (@Sendable () -> Void)?) throws -> SidebarScanAnalysis {
+      try AppModel.makeSidebarScanAnalysis(for: url, preparationHook: hook)
+    }
+  }
+  private let thumbnailWorkers = [ThumbnailWorker(), ThumbnailWorker()]
+  @ObservationIgnored private var nextThumbnailWorker = 0
   private var thumbnailGeneration = 0
   private var thumbnailCacheOrder: [String] = []
   private var thumbnailCacheBytes = 0
@@ -399,6 +410,7 @@ final class AppModel {
   private var dustRepairGeneration = 0
   private var renderTask: Task<Void, Never>?
   private var pendingRender: PreviewRenderRequest?
+  private var deferredPreviewRefinement = false
   private var renderRevision = 0
   private var renderCancellation = PreviewRenderCancellation()
   private var renderContextGeneration = 0 {
@@ -420,11 +432,8 @@ final class AppModel {
   var rawInspectDecodeHook: (@Sendable () throws -> Void)?
   /// Attached only by explicit diagnostics; ordinary editing retains no trace.
   var previewInteractionTrace: PreviewInteractionTrace?
-  private var activeExportQueue: [URL] = []
-  private var activeExportDestinations: [URL] = []
-  private var activeExportItemParameters: [ExportParameters] = []
-  private var activeExportCorrelationIDs: [String] = []
-  private var activeExportQueueWaitIntervals: [AppPerformanceInterval] = []
+  private var activeExportQueue: [QueuedImageExport] = []
+  private var contactSheetSources: [URL] = []
   private var exportTask: Task<Void, Never>?
   private var exportWasCancelled = false
   private var lastRenderEnd: ContinuousClock.Instant = .now
@@ -483,6 +492,7 @@ final class AppModel {
   nonisolated static let thumbnailMaxDimension = 192
   nonisolated static let thumbnailCacheCountLimit = 256
   nonisolated static let thumbnailCacheByteLimit = 48 * 1_024 * 1_024
+  nonisolated static let dustMaskMaxDimension = 2_048
   nonisolated static let maximumScanStackMembers = 8
 
   var previewCacheSessionCount: Int {
@@ -577,7 +587,7 @@ final class AppModel {
   }
 
   private func enabledScanStack(containing url: URL) -> DetectedScanStack? {
-    guard let stack = detectedScanStack(containing: url),
+    guard !enabledScanStackIDs.isEmpty, let stack = detectedScanStack(containing: url),
       enabledScanStackIDs.contains(stack.id)
     else { return nil }
     return stack
@@ -653,15 +663,10 @@ final class AppModel {
     thumbnailLoadingPaths.insert(key)
     let generation = thumbnailGeneration
     let preparationHook = thumbnailPreparationHook
-    let task = Task { [weak self] in
-      let worker = Task.detached(priority: .utility) {
-        try? Self.makeSidebarScanAnalysis(for: url, preparationHook: preparationHook)
-      }
-      let analysis = await withTaskCancellationHandler {
-        await worker.value
-      } onCancel: {
-        worker.cancel()
-      }
+    let worker = thumbnailWorkers[nextThumbnailWorker]
+    nextThumbnailWorker = (nextThumbnailWorker + 1) % thumbnailWorkers.count
+    let task = Task(priority: .utility) { [weak self] in
+      let analysis = try? await worker.prepare(url, hook: preparationHook)
       guard let self, generation == self.thumbnailGeneration else { return }
       self.thumbnailTasks[key] = nil
       self.thumbnailLoadingPaths.remove(key)
@@ -682,7 +687,8 @@ final class AppModel {
   }
 
   func detectedScanStack(containing url: URL) -> DetectedScanStack? {
-    detectedScanStacks.first { $0.contains(url) }
+    guard !detectedStacksByFile.isEmpty else { return nil }
+    return detectedStacksByFile[url] ?? detectedStacksByFile[url.standardizedFileURL]
   }
 
   func isScanStackEnabled(_ stack: DetectedScanStack) -> Bool {
@@ -795,27 +801,38 @@ final class AppModel {
   }
 
   func isActiveExport(for url: URL) -> Bool {
-    guard isExporting, activeExportQueue.indices.contains(exportProgressCurrent) else {
-      return false
+    guard isExporting else { return false }
+    let active: URL
+    if isExportingContactSheet {
+      guard contactSheetSources.indices.contains(exportProgressCurrent) else { return false }
+      active = contactSheetSources[exportProgressCurrent]
+    } else {
+      guard activeExportQueue.indices.contains(exportProgressCurrent) else { return false }
+      active = activeExportQueue[exportProgressCurrent].sourceURL
     }
-    let active = activeExportQueue[exportProgressCurrent]
     if active == url { return true }
     return enabledScanStack(containing: url)?.anchor == active
   }
 
   func isPendingExport(for url: URL) -> Bool {
     guard isExporting else { return false }
+    let anchor = enabledScanStack(containing: url)?.anchor ?? url
+    if isExportingContactSheet {
+      let pending = contactSheetSources.dropFirst(exportProgressCurrent + 1)
+      return pending.contains(url) || pending.contains(anchor)
+    }
     let pending = activeExportQueue.dropFirst(exportProgressCurrent + 1)
-    if pending.contains(url) { return true }
-    guard let anchor = enabledScanStack(containing: url)?.anchor else { return false }
-    return pending.contains(anchor)
+    return pending.contains { $0.sourceURL == url || $0.sourceURL == anchor }
   }
 
   private func adjacentScan(offset: Int) -> URL? {
-    let reviewFiles = files.filter { url in
-      guard let stack = enabledScanStack(containing: url) else { return true }
-      return stack.anchor == url
-    }
+    let reviewFiles =
+      enabledScanStackIDs.isEmpty
+      ? files
+      : files.filter { url in
+        guard let stack = enabledScanStack(containing: url) else { return true }
+        return stack.anchor == url
+      }
     guard let selection else { return nil }
     let canonical = enabledScanStack(containing: selection)?.anchor ?? selection
     guard let index = reviewFiles.firstIndex(of: canonical) else { return nil }
@@ -899,16 +916,20 @@ final class AppModel {
     flatFieldURL = nil
   }
 
-  private var openRollState: OpenRollStore.State {
-    .init(
-      paths: files.map { settingsKey($0) },
-      selection: selection.map { settingsKey($0) },
-      selectedPaths: Set(selectedFiles.map { settingsKey($0) }))
+  private func openRollSnapshot(filesChanged: Bool) -> OpenRollStore.State {
+    var snapshot: OpenRollStore.State
+    if !filesChanged, let lastSubmittedOpenRoll {
+      snapshot = lastSubmittedOpenRoll
+    } else {
+      snapshot = .init(paths: files.map(\.path))
+    }
+    snapshot.select(selection?.path, selectedPaths: Set(selectedFiles.map(\.path)))
+    return snapshot
   }
 
-  private func persistOpenRoll() {
+  private func persistOpenRoll(filesChanged: Bool = false) {
     guard let openRollPersistence else { return }
-    let snapshot = openRollState
+    let snapshot = openRollSnapshot(filesChanged: filesChanged)
     guard snapshot != lastSubmittedOpenRoll else { return }
     lastSubmittedOpenRoll = snapshot
     openRollPersistence.submit(snapshot)
@@ -1057,11 +1078,13 @@ final class AppModel {
     previewSource = nil
     previewRenderer = nil
     continuousEditPreviewSource = nil
+    continuousEditCPUPreparation = nil
     continuousEditPreviewRenderer = nil
     continuousEditPreviewNeedsRefinement = false
   }
 
   func loadSelection() {
+    let interruptedInitialLoad = isLoading && loadTask != nil
     let gen = prepareForSelectionLoad()
     guard let selection else {
       clearPreviewForEmptySelection()
@@ -1088,7 +1111,9 @@ final class AppModel {
     clearActivePreviewSources()
     previewSourceKind = nil
     let key = settingsKey(selection)
-    parameters = settingsByPath[key] ?? ProcessingParameters(photoAdjustments: .init())
+    parameters =
+      settingsByPath[key]
+      ?? ProcessingParameters(pendingFilmBaseInitialization: .automatic, photoAdjustments: .init())
     cropRect = parameters.cropRect
     perspectiveCrop = parameters.perspectiveCrop
     manualCrop = parameters.manualCrop
@@ -1118,53 +1143,41 @@ final class AppModel {
 
     let isRaw = FileDropPolicy.rawExtensions.contains(selection.pathExtension.lowercased())
 
-    let thumbnailInterval =
-      isRaw
-      ? AppPerformanceSignposts.begin(
-        .thumbnailExtraction,
-        correlationID: loadCorrelationID,
-        filename: selection.lastPathComponent)
-      : nil
     let supportsStandardPreview = StandardImageDecoder.supportedExtensions.contains(
       selection.pathExtension.lowercased())
     if isRaw || supportsStandardPreview {
       let sessionDecoder = rawPreviewSessionDecoder
       loadTask = Task { [weak self] in
         guard let self else { return }
+        // During rapid navigation, let superseded cold drafts cancel before opening the RAW.
+        if isRaw && interruptedInitialLoad {
+          do {
+            try await self.waitForInterruptedRawDraft()
+          } catch {
+            return
+          }
+        }
+        guard !Task.isCancelled else { return }
+        let thumbnailInterval =
+          isRaw
+          ? AppPerformanceSignposts.begin(
+            .thumbnailExtraction,
+            correlationID: loadCorrelationID,
+            filename: selection.lastPathComponent)
+          : nil
         let conversionInterval = AppPerformanceSignposts.begin(
           .previewConversion, correlationID: loadCorrelationID,
           filename: selection.lastPathComponent)
         let session = try? await self.rawDecodeScheduler.run { () -> CachedPreviewSession? in
           if isRaw, let sessionDecoder { return try sessionDecoder(selection, .rawDraft) }
-          let display: UInt16Image
-          let kind: PreviewSourceKind
           do {
-            if isRaw {
-              display = try Self.decodeRawPreview(
-                selection, maxDimension: Self.rawDraftPreviewMaxDimension)
-              kind = .rawDraft
-            } else {
-              display = try StandardImageDecoder.decodePreview(
-                selection, maxDimension: Self.displayPreviewMaxDimension)
-              kind = .standardThumbnail
-            }
+            return try Self.makeFastPreviewSession(for: selection)
           } catch {
             ImportLog.loadSelectionDecodeFailed(
               path: selection.lastPathComponent,
               error: "Fast preview: \(error.localizedDescription)")
             return nil
           }
-          guard let renderer = StillPreviewRenderer(image: display) else {
-            ImportLog.error(
-              "Fast preview renderer creation failed for \(selection.lastPathComponent)")
-            return nil
-          }
-          return CachedPreviewSession(
-            sourceKind: kind,
-            displaySource: display,
-            analysisSource: display.resizedToFit(maxDimension: Self.analysisPreviewMaxDimension),
-            previewRenderer: renderer,
-            sourcePixelDimensions: Self.fullResolutionDimensions(of: selection))
         }
         AppPerformanceSignposts.end(conversionInterval)
         if let thumbnailInterval { AppPerformanceSignposts.end(thumbnailInterval) }
@@ -1573,7 +1586,7 @@ final class AppModel {
 
   func applyLookRecipe(_ recipe: LookRecipe) {
     endEditingGesture()
-    updateParameters(actionName: recipe.title, immediate: true) { $0 = recipe.applying(to: $0) }
+    applyCorrectionSettings(CorrectionSettings(recipe: recipe), actionName: recipe.title)
     settingsStatus = "Applied \(recipe.title)."
   }
 
@@ -1992,7 +2005,15 @@ final class AppModel {
     _ settings: CorrectionSettings,
     actionName: String
   ) {
+    let needsFilmBaseInitialization =
+      selection.map {
+        settingsByPath[settingsKey($0)] == nil || parameters.pendingFilmBaseInitialization != nil
+      } ?? false
     updateParameters(actionName: actionName, immediate: true) {
+      // Before the first decode, Original is only a placeholder. Preserve the
+      // recipe until classification supplies the base, including its density
+      // controls. A deliberately saved Original has no pending initialization.
+      if needsFilmBaseInitialization { $0.pendingFilmBaseInitialization = .preservingLook }
       $0 = settings.applying(to: $0)
     }
   }
@@ -2092,6 +2113,10 @@ final class AppModel {
   }
 
   func showImportPanel() {
+    guard !isExporting else {
+      setStatus("Wait for the active export to finish before importing more scans.", kind: .error)
+      return
+    }
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = true
     panel.canChooseDirectories = false
@@ -2197,7 +2222,7 @@ final class AppModel {
     exportWasCancelled = false
     exportErrors = []
     lastContactSheetURL = nil
-    activeExportQueue = urls
+    contactSheetSources = urls
     activeExportFilename = urls.first?.lastPathComponent
     exportProgressCurrent = 0
     exportProgressTotal = urls.count
@@ -2209,7 +2234,7 @@ final class AppModel {
       defer {
         self.isExporting = false
         self.isExportingContactSheet = false
-        self.activeExportQueue = []
+        self.contactSheetSources = []
         self.activeExportFilename = nil
         self.exportQueueCount = 0
         self.exportTask = nil
@@ -2262,7 +2287,7 @@ final class AppModel {
 
   func addSelectedToExportQueue() {
     let urls = consolidatedExportURLs(orderedSelectedFiles)
-    guard isExporting, !isExportingContactSheet, !urls.isEmpty else {
+    guard isExporting, !isExportingContactSheet, !isCancellingExport, !urls.isEmpty else {
       return
     }
 
@@ -2273,7 +2298,7 @@ final class AppModel {
         for: urls,
         destinationDirectory: itemParameters.destinationDirectory,
         format: itemParameters.format,
-        alreadyReserved: activeExportDestinations
+        alreadyReserved: activeExportQueue.map(\.destinationURL)
       )
     } catch {
       setStatus(
@@ -2282,18 +2307,8 @@ final class AppModel {
       return
     }
     for (url, destination) in zip(urls, destinations) {
-      activeExportQueue.append(url)
-      activeExportDestinations.append(destination)
-      var resolvedParameters = itemParameters
-      resolvedParameters.destinationDirectory = destination.deletingLastPathComponent()
-      activeExportItemParameters.append(resolvedParameters)
-      let correlationID = UUID().uuidString
-      activeExportCorrelationIDs.append(correlationID)
-      activeExportQueueWaitIntervals.append(
-        AppPerformanceSignposts.begin(
-          .queueWait,
-          correlationID: correlationID,
-          filename: url.lastPathComponent))
+      activeExportQueue.append(
+        QueuedImageExport(sourceURL: url, destinationURL: destination, parameters: itemParameters))
     }
     exportQueueCount = max(0, activeExportQueue.count - exportProgressCurrent - 1)
     exportProgressTotal += urls.count
@@ -2304,7 +2319,7 @@ final class AppModel {
   }
 
   func cancelExport() {
-    guard isExporting else { return }
+    guard isExporting, !isCancellingExport else { return }
     exportWasCancelled = true
     setStatus("Cancelling export after the active stage finishes...")
     exportTask?.cancel()
@@ -2740,8 +2755,6 @@ final class AppModel {
     let selectedURL = selection
     let sourceGeneration = previewSourceGeneration
     let displayParameters = previewDisplayParameters
-    // Identification is bounded; saved repair coordinates remain sensor-relative.
-    let detectionSource = source.resizedToFit(maxDimension: 2_048)
     dustDetectionTask = Task { [weak self] in
       guard let self else { return }
       guard !Task.isCancelled else {
@@ -2749,9 +2762,20 @@ final class AppModel {
         return
       }
       let worker = Task.detached(priority: .userInitiated) {
+        () -> (mask: UInt16Image, image: CGImage?, detected: Int)? in
+        guard !Task.isCancelled else { return nil }
+        // Identification is bounded; prepare those pixels off the main actor.
+        // Saved repair coordinates remain sensor-relative.
+        let detectionSource = source.resizedToFit(maxDimension: Self.dustMaskMaxDimension)
+        guard !Task.isCancelled else { return nil }
         let mask = DustDetection.findMask(in: detectionSource)
-        let preview = Self.makeDustMaskPreview(mask: mask, parameters: displayParameters)
-        return (mask: mask, image: preview.image, detected: preview.detected)
+        guard !Task.isCancelled else { return nil }
+        let image = DustMaskPreview.makeImage(mask: mask, parameters: displayParameters)
+        guard !Task.isCancelled else { return nil }
+        let detected = mask.pixels.reduce(into: 0) { count, value in
+          if value != 0 { count += 1 }
+        }
+        return (mask: mask, image: image, detected: detected)
       }
       let result = await withTaskCancellationHandler {
         await worker.value
@@ -2760,6 +2784,10 @@ final class AppModel {
       }
       guard generation == self.dustDetectionGeneration else { return }
       guard !Task.isCancelled else {
+        self.finishCancelledDustDetection(generation: generation)
+        return
+      }
+      guard let result else {
         self.finishCancelledDustDetection(generation: generation)
         return
       }
@@ -2784,49 +2812,6 @@ final class AppModel {
         : "Showing \(result.detected) dust-mask pixels."
     }
     return dustDetectionTask
-  }
-
-  nonisolated private static func makeDustMaskPreview(
-    mask: UInt16Image, parameters: ProcessingParameters
-  ) -> (image: CGImage?, detected: Int) {
-    guard !Task.isCancelled else { return (nil, 0) }
-    let croppedMask =
-      parameters.perspectiveCrop.flatMap {
-        PerspectiveTransform.crop(
-          mask,
-          perspectiveCrop: $0,
-          borderPercent: parameters.borderCrop
-        )
-      } ?? parameters.cropRect.flatMap {
-        PerspectiveTransform.crop(
-          mask,
-          normalizedRect: $0,
-          coordinateSpace: parameters.cropRectCoordinateSpace,
-          borderPercent: parameters.borderCrop
-        )
-      } ?? mask
-    let orientedMask = croppedMask.rotated(
-      quarterTurns: parameters.rotation,
-      flipHorizontally: parameters.flip
-    )
-    let straightenedMask = PerspectiveTransform.rotate(
-      orientedMask, clockwiseDegrees: -parameters.straightenAngle)
-    let finalMask =
-      parameters.manualCrop.flatMap {
-        PerspectiveTransform.crop(straightenedMask, canvasRect: $0)
-      } ?? straightenedMask
-    let displayMask = UInt16Image(
-      width: finalMask.width,
-      height: finalMask.height,
-      channels: mask.channels,
-      pixels: finalMask.pixels.map { $0 == 0 ? 0 : UInt16.max }
-    )
-    guard !Task.isCancelled else { return (nil, 0) }
-    let cgImage = displayMask.makePreviewCGImage()
-    let detected = mask.pixels.reduce(into: 0) { count, value in
-      if value != 0 { count += 1 }
-    }
-    return (cgImage, detected)
   }
 
   func clearDustMask() {
@@ -2872,16 +2857,22 @@ final class AppModel {
     guard isDustEditing, let source = previewSource else { return }
     cancelDustMaskRepair()
     cancelDustDetection()
-    let bound = source.resizedToFit(maxDimension: 2_048)
-    let mask =
-      dustSourceMask
-      ?? UInt16Image(
-        width: bound.width, height: bound.height, channels: 1,
-        pixels: [UInt16](repeating: 0, count: bound.width * bound.height))
+    let mask = dustSourceMask ?? Self.makeEmptyDustMask(for: source)
     dustSourceMask = DustMaskEditing.painting(
       mask, points: points, radius: radius, erasing: erasing)
     refreshDustMaskDisplay()
     dustStatus = "Mask edited. Repair Mask applies only the marked areas."
+  }
+
+  /// Match resizedToFit's rounded dimensions without resampling source pixels.
+  /// A brush only needs an empty mask; later dabs use the existing mask directly.
+  nonisolated static func makeEmptyDustMask(for source: UInt16Image) -> UInt16Image {
+    let scale = min(1, Double(dustMaskMaxDimension) / Double(max(source.width, source.height)))
+    let width = max(1, Int((Double(source.width) * scale).rounded()))
+    let height = max(1, Int((Double(source.height) * scale).rounded()))
+    return UInt16Image(
+      width: width, height: height, channels: 1,
+      pixels: [UInt16](repeating: 0, count: width * height))
   }
 
   private func refreshDustMaskDisplay() {
@@ -2889,8 +2880,8 @@ final class AppModel {
       dustMaskImage = nil
       return
     }
-    let result = Self.makeDustMaskPreview(mask: mask, parameters: previewDisplayParameters)
-    dustMaskImage = result.image.map { PreviewBitmap.nsImage(from: $0) }
+    dustMaskImage = DustMaskPreview.makeImage(mask: mask, parameters: previewDisplayParameters)
+      .map { PreviewBitmap.nsImage(from: $0) }
   }
 
   @discardableResult
@@ -3507,36 +3498,20 @@ final class AppModel {
     cancelScanStackUpgradePreservingPreview()
 
     let exportParams = exportParameters
-    activeExportQueue = urls
-    exportQueueCount = max(0, urls.count - 1)
     do {
-      activeExportDestinations = try reserveDestinationURLs(
+      let destinations = try reserveDestinationURLs(
         for: urls, destinationDirectory: exportParams.destinationDirectory,
         format: exportParams.format)
-      activeExportItemParameters = activeExportDestinations.map { destination in
-        var resolvedParameters = exportParams
-        resolvedParameters.destinationDirectory = destination.deletingLastPathComponent()
-        return resolvedParameters
+      activeExportQueue = zip(urls, destinations).map { url, destination in
+        QueuedImageExport(sourceURL: url, destinationURL: destination, parameters: exportParams)
       }
     } catch {
       setStatus(
         "Unable to inspect export destination: \(error.localizedDescription)",
         kind: .error)
-      activeExportQueue = []
-      activeExportItemParameters = []
-      activeExportCorrelationIDs = []
-      activeExportQueueWaitIntervals = []
-      exportQueueCount = 0
       return
     }
-    activeExportCorrelationIDs = urls.map { _ in UUID().uuidString }
-    activeExportQueueWaitIntervals = zip(urls, activeExportCorrelationIDs).map {
-      url, correlationID in
-      AppPerformanceSignposts.begin(
-        .queueWait,
-        correlationID: correlationID,
-        filename: url.lastPathComponent)
-    }
+    exportQueueCount = max(0, urls.count - 1)
     isExporting = true
     exportWasCancelled = false
     activeExportFilename = urls.first?.lastPathComponent
@@ -3559,18 +3534,18 @@ final class AppModel {
     var index = 0
     while index < activeExportQueue.count {
       if Task.isCancelled {
-        for remainingIndex in index..<activeExportQueue.count {
+        for item in activeExportQueue.dropFirst(index) {
           results.append(
             ExportManager.ExportResult(
-              sourceURL: activeExportQueue[remainingIndex],
-              destinationURL: activeExportDestinations[remainingIndex],
+              sourceURL: item.sourceURL,
+              destinationURL: item.destinationURL,
               error: ExportManager.ExportManagerError.cancelled
             ))
         }
         break
       }
 
-      let firstURL = activeExportQueue[index]
+      let firstURL = activeExportQueue[index].sourceURL
       await MainActor.run {
         activeExportFilename = firstURL.lastPathComponent
         exportQueueCount = max(0, activeExportQueue.count - index - 1)
@@ -3592,14 +3567,14 @@ final class AppModel {
   }
 
   private func exportBatchEndIndex(startingAt startIndex: Int) -> Int {
-    let url = activeExportQueue[startIndex]
+    let url = activeExportQueue[startIndex].sourceURL
     let nextIsFullResolutionRAW =
       startIndex + 1 < activeExportQueue.count
-      && Self.requiresFullResolutionExportDecode(activeExportQueue[startIndex + 1])
+      && Self.requiresFullResolutionExportDecode(activeExportQueue[startIndex + 1].sourceURL)
     let currentIsStack = enabledScanStack(containing: url) != nil
     let nextIsStack =
       startIndex + 1 < activeExportQueue.count
-      && enabledScanStack(containing: activeExportQueue[startIndex + 1]) != nil
+      && enabledScanStack(containing: activeExportQueue[startIndex + 1].sourceURL) != nil
     let batchSize =
       Self.requiresFullResolutionExportDecode(url) || nextIsFullResolutionRAW
         || currentIsStack || nextIsStack
@@ -3613,24 +3588,21 @@ final class AppModel {
     var requests: [ExportManager.ExportRequest] = []
     var results: [ExportManager.ExportResult] = []
     for requestIndex in range {
-      let url = activeExportQueue[requestIndex]
-      let destinationURL = activeExportDestinations[requestIndex]
-      let itemParameters = activeExportItemParameters[requestIndex]
-      let correlationID = activeExportCorrelationIDs[requestIndex]
-      AppPerformanceSignposts.end(activeExportQueueWaitIntervals[requestIndex])
+      let item = activeExportQueue[requestIndex]
+      AppPerformanceSignposts.end(item.queueWaitInterval)
       do {
         requests.append(
           try await makeExportRequest(
-            for: url,
-            exportParams: itemParameters,
-            destinationURL: destinationURL,
-            correlationID: correlationID
+            for: item.sourceURL,
+            exportParams: item.parameters,
+            destinationURL: item.destinationURL,
+            correlationID: item.correlationID
           ))
       } catch {
         results.append(
           ExportManager.ExportResult(
-            sourceURL: url,
-            destinationURL: destinationURL,
+            sourceURL: item.sourceURL,
+            destinationURL: item.destinationURL,
             error: error
           ))
       }
@@ -3655,18 +3627,12 @@ final class AppModel {
 
   private func finishExportQueue(with results: [ExportManager.ExportResult]) {
     let wasCancelled = exportWasCancelled || Task.isCancelled
-    for interval in activeExportQueueWaitIntervals.dropFirst(
-      exportProgressCurrent)
-    {
-      AppPerformanceSignposts.end(interval)
+    for item in activeExportQueue.dropFirst(exportProgressCurrent) {
+      AppPerformanceSignposts.end(item.queueWaitInterval)
     }
     isExporting = false
     activeExportFilename = nil
     activeExportQueue = []
-    activeExportDestinations = []
-    activeExportItemParameters = []
-    activeExportCorrelationIDs = []
-    activeExportQueueWaitIntervals = []
     exportTask = nil
     exportQueueCount = 0
     let failures = results.filter { !$0.isSuccess }
@@ -3976,7 +3942,17 @@ final class AppModel {
     guard refiningPreview else { return }
     if continuousEditPreviewNeedsRefinement {
       continuousEditPreviewNeedsRefinement = false
-      scheduleRender(immediate: true)
+      if let pendingRender,
+        pendingRender.usesContinuousEditPreview || pendingRender.demand != nil,
+        pendingRender.parameters == previewDisplayParameters
+      {
+        // A key press or exact-value commit begins and ends in one main-actor
+        // turn. Keep its quick final preview instead of replacing it before
+        // the worker starts; the serial drain refines after publishing it.
+        deferredPreviewRefinement = true
+      } else {
+        scheduleRender(immediate: true)
+      }
     } else if !isRendering, previewStatisticsRevision != publishedRenderRevision,
       let publishedStatisticsRequest
     {
@@ -5336,6 +5312,9 @@ final class AppModel {
   }
 
   private func scheduleRender(immediate: Bool = false) {
+    // Any newer request supersedes a deferred release, including comparison,
+    // geometry and source changes. An ongoing gesture owns its next release.
+    deferredPreviewRefinement = false
     let interactionStart = pendingInteractionStart ?? ContinuousClock.now
     pendingInteractionStart = nil
     if let canvas = displayedRetainedCanvas {
@@ -5506,7 +5485,18 @@ final class AppModel {
   }
 
   private func processRenderQueue() async {
-    while !Task.isCancelled, let request = pendingRender {
+    while !Task.isCancelled {
+      if pendingRender == nil, deferredPreviewRefinement {
+        deferredPreviewRefinement = false
+        if editTransaction == nil {
+          scheduleRender(immediate: true)
+        } else {
+          // Even an unchanged new gesture must inherit the temporary raster's
+          // refinement obligation when it eventually ends.
+          continuousEditPreviewNeedsRefinement = true
+        }
+      }
+      guard let request = pendingRender else { break }
       pendingRender = nil
       let signpostID = OSSignpostID(log: Self.signpostLog)
       let renderStart = ContinuousClock.now
@@ -5786,6 +5776,7 @@ final class AppModel {
     // their token so the worker can skip later stages, keeping only one worker.
     renderContextGeneration += 1
     pendingRender = nil
+    deferredPreviewRefinement = false
     pendingStatistics = nil
     publishedStatisticsRequest = nil
     previewDetail = nil
@@ -5801,16 +5792,6 @@ final class AppModel {
       return try StandardImageDecoder.decode(url)
     }
     return try RawImageDecoder.decode(url, profile: .rawTherapeeCameraScan).image
-  }
-
-  nonisolated private static func fullResolutionDimensions(of url: URL) -> PixelDimensions? {
-    if StandardImageDecoder.supportedExtensions.contains(url.pathExtension.lowercased()) {
-      return try? StandardImageDecoder.fullResolutionDimensions(url)
-    }
-    if FileDropPolicy.rawExtensions.contains(url.pathExtension.lowercased()) {
-      return try? RawImageDecoder.fullResolutionDimensions(url)
-    }
-    return nil
   }
 
   nonisolated private static func decodeRawPreview(
@@ -5842,7 +5823,7 @@ final class AppModel {
       displaySource: display,
       analysisSource: analysis,
       previewRenderer: renderer,
-      sourcePixelDimensions: fullResolutionDimensions(of: url))
+      sourcePixelDimensions: try? RawImageDecoder.fullResolutionDimensions(url))
   }
 
   nonisolated private static func makeRawFullPreviewSession(
@@ -5867,29 +5848,33 @@ final class AppModel {
       previewRenderer: renderer,
       continuousEditSource: continuousEditSource,
       continuousEditRenderer: continuousEditRenderer,
-      sourcePixelDimensions: fullResolutionDimensions(of: url))
+      sourcePixelDimensions: try? RawImageDecoder.fullResolutionDimensions(url))
   }
 
   nonisolated private static func makeFastPreviewSession(
     for url: URL
   ) throws -> CachedPreviewSession {
+    let display: UInt16Image
+    let dimensions: PixelDimensions?
+    let kind: PreviewSourceKind
     if FileDropPolicy.rawExtensions.contains(url.pathExtension.lowercased()) {
-      return try makeRawPreviewSession(
-        for: url,
-        maxDimension: rawDraftPreviewMaxDimension,
-        kind: .rawDraft)
+      display = try decodeRawPreview(url, maxDimension: rawDraftPreviewMaxDimension)
+      dimensions = try? RawImageDecoder.fullResolutionDimensions(url)
+      kind = .rawDraft
+    } else {
+      (display, dimensions) = try StandardImageDecoder.decodePreviewWithDimensions(
+        url, maxDimension: displayPreviewMaxDimension)
+      kind = .standardThumbnail
     }
-    let display = try StandardImageDecoder.decodePreview(
-      url, maxDimension: displayPreviewMaxDimension)
     guard let renderer = StillPreviewRenderer(image: display) else {
       throw CocoaError(.coderInvalidValue)
     }
     return CachedPreviewSession(
-      sourceKind: .standardThumbnail,
+      sourceKind: kind,
       displaySource: display,
       analysisSource: display.resizedToFit(maxDimension: analysisPreviewMaxDimension),
       previewRenderer: renderer,
-      sourcePixelDimensions: fullResolutionDimensions(of: url))
+      sourcePixelDimensions: dimensions)
   }
 
   nonisolated private static func makeSidebarScanAnalysis(
@@ -5903,8 +5888,8 @@ final class AppModel {
       source = decoded.image
       dimensions = decoded.fullResolutionDimensions
     } else {
-      source = try StandardImageDecoder.decodePreview(url, maxDimension: thumbnailMaxDimension)
-      dimensions = fullResolutionDimensions(of: url)
+      (source, dimensions) = try StandardImageDecoder.decodePreviewWithDimensions(
+        url, maxDimension: thumbnailMaxDimension)
     }
     try Task.checkCancellation()
     let fingerprint = try ScanFingerprint(image: source)
@@ -6161,6 +6146,26 @@ private struct PreviewStatisticsRequest: Sendable {
   let revision: Int
   let sourceGeneration: Int
   let sample: RenderedPreviewStatistics
+}
+
+/// Enqueue freezes writer options and destination together for initial and appended jobs.
+private struct QueuedImageExport {
+  let sourceURL: URL
+  let destinationURL: URL
+  let parameters: ExportParameters
+  let correlationID: String
+  let queueWaitInterval: AppPerformanceInterval
+
+  init(sourceURL: URL, destinationURL: URL, parameters: ExportParameters) {
+    self.sourceURL = sourceURL
+    self.destinationURL = destinationURL
+    var resolvedParameters = parameters
+    resolvedParameters.destinationDirectory = destinationURL.deletingLastPathComponent()
+    self.parameters = resolvedParameters
+    correlationID = UUID().uuidString
+    queueWaitInterval = AppPerformanceSignposts.begin(
+      .queueWait, correlationID: correlationID, filename: sourceURL.lastPathComponent)
+  }
 }
 
 private struct CanvasSnapshotRequest: Sendable {

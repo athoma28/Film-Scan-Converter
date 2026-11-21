@@ -13,7 +13,7 @@ performance measurement, and packaged release validate different boundaries.
 brew install libraw pkg-config
 bash native/test-raw-compatibility.sh
 swift format lint --strict --recursive native/FilmScanEngine/Package.swift native/FilmScanEngine/Sources native/FilmScanEngine/Tests
-swift test --package-path native/FilmScanEngine --no-parallel
+python3 native/run-tests.py
 swift build --package-path native/FilmScanEngine --product FilmScanConverterMac
 swift run --package-path native/FilmScanEngine FilmScanConverterMac
 ```
@@ -22,9 +22,10 @@ swift run --package-path native/FilmScanEngine FilmScanConverterMac
 Launch Services, bundled dependencies, signing, or the distributed ZIP. Use the
 [release runbook](native-release.md) for packaged-app validation.
 
-The native CI workflow runs the C/C++ compatibility gate, an early native
-numeric-field interaction check, Swift regression with coverage, and app build
-on macOS 14 and 15. Both Swift test steps require a passing completion summary.
+The native CI workflow runs the C/C++ compatibility gate, selects relevant Swift
+regression scopes with coverage, and builds the app on macOS 14 and 15. The
+runner requires a passing completion summary and agreement with its selected
+inventory. Native field interaction runs once when the UI scope is selected.
 Its macOS 15 job also checks formatting
 and assembles/validates an unsigned beta. It does not supply private RAW inputs,
 run the standalone comparator, or enable the performance and representative-roll
@@ -33,6 +34,13 @@ separates default coverage, local-corpus checks, and opt-in measurements.
 The configured lanes are defined in
 [native-engine.yml](https://github.com/athoma28/Film-Scan-Converter/blob/main/.github/workflows/native-engine.yml).
 Documentation-only paths do not trigger that native workflow.
+
+The default runner keeps broad synthetic and workflow coverage. Add `--scope ui`,
+`--scope raw` or `--scope color` for affected work; combine scopes as needed.
+`--changed-since HEAD --plan` explains conservative scope selection from the
+working tree. Use `--scope full` for broad integration, test infrastructure and
+release checks. Full Swift coverage still requires the separate applicable
+acceptance gates; it does not enable their environment switches automatically.
 
 ## Graphics And Release Checks
 
@@ -74,8 +82,9 @@ lists benchmark commands. [Analysis](../performance/preview-analysis.md) and
 
 The [RAW upgrade compatibility note](raw-decode-compatibility.md) explains the
 narrow X-T5 adapter that preserves the frozen 0.21.4 source contract with
-LibRaw 0.22.2. Its C/C++ boundary checks run in CI; exact RAW pixel checks also
-require the local corpus. Review both when changing LibRaw.
+LibRaw 0.22.2 and the half-size RawPy compatibility adjustment for 0.22.3.
+Its C/C++ boundary checks run in CI. Exact RAW pixel checks also require the
+local corpus. Review both when changing LibRaw.
 
 For the active Camera Raw/film-color investigation, use the
 [color evaluation runbook](color-evaluation.md) for dependencies, preflight,

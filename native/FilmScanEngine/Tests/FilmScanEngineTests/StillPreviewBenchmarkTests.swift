@@ -131,7 +131,7 @@ struct StillPreviewBenchmarkTests {
     )
   }
 
-  @Test("Production renderer handles curves and wheels across all film types")
+  @Test("Odd-sized production renders match CPU with curves and wheels across all film types")
   func productionRendererAllFilmTypes() throws {
     let image = Self.createDeterministicImage(width: 73, height: 47)
     let renderer = try #require(StillPreviewRenderer(image: image))
@@ -156,6 +156,57 @@ struct StillPreviewBenchmarkTests {
         "Production renderer failed for film type \(filmType)")
       #expect(rendered.width == image.width)
       #expect(rendered.height == image.height)
+      let cpu = try #require(
+        FilmProcessing.correctedPreview(image: image, parameters: parameters).makePreviewCGImage())
+      try expectPreviewRGBPixelsMatch(
+        rendered, cpu, tolerance: 2, label: "Odd-sized \(filmType)", requireOpaque: true)
+    }
+  }
+
+  @Test("Legacy basic B&W preserves CPU tone bypass without suppressing other tone paths")
+  func legacyBasicMonochromeToneBoundaries() throws {
+    let image = UInt16Image(
+      width: 5, height: 1, channels: 3,
+      pixels: [4_000, 12_000, 24_000, 40_000, 60_000].flatMap { value in
+        [UInt16](repeating: UInt16(value), count: 3)
+      })
+    let renderer = try #require(StillPreviewRenderer(image: image))
+    let migrated = ProcessingParameters(
+      filmType: .blackAndWhiteNegative, gamma: -30, shadows: 40, highlights: -30)
+    var integerOnly = migrated
+    integerOnly.photoAdjustments = .init(schemaVersion: 1)
+    var modern = migrated
+    modern.photoAdjustments = .init(schemaVersion: 4, exposureEV: 0.5)
+    var powerLaw = migrated
+    powerLaw.filmNegativeParams = .legacyBlackAndWhite
+    powerLaw.filmNegativeParams.measuredMedians = .init(blue: 24_000, green: 24_000, red: 24_000)
+    var calibrated = migrated
+    calibrated.filmNegativeParams = .blackAndWhite
+    calibrated.filmNegativeParams.measuredMedians = powerLaw.filmNegativeParams.measuredMedians
+
+    for (name, parameters, shouldChange) in [
+      ("migrated basic", migrated, false),
+      ("explicit version-one integer controls", integerOnly, true),
+      ("photographic basic", modern, true),
+      ("enabled power-law", powerLaw, true),
+      ("calibrated monochrome", calibrated, true),
+    ] {
+      var neutral = parameters
+      neutral.gamma = 0
+      neutral.shadows = 0
+      neutral.highlights = 0
+      neutral.photoAdjustments = .init(schemaVersion: parameters.photoAdjustments.schemaVersion)
+      let cpu = FilmProcessing.correctedPreview(image: image, parameters: parameters)
+      let cpuNeutral = FilmProcessing.correctedPreview(image: image, parameters: neutral)
+      #expect((cpu != cpuNeutral) == shouldChange, "\(name): CPU tone behavior changed")
+      let gpu = try #require(renderer.render(parameters: parameters, showOriginal: false))
+      let gpuNeutral = try #require(renderer.render(parameters: neutral, showOriginal: false))
+      let gpuPixels = try expectPreviewRGBPixelsMatch(
+        gpu, #require(cpu.makePreviewCGImage()), tolerance: 2, label: name)
+      let neutralPixels = try expectPreviewRGBPixelsMatch(
+        gpuNeutral, #require(cpuNeutral.makePreviewCGImage()), tolerance: 2,
+        label: "\(name) neutral")
+      #expect((gpuPixels != neutralPixels) == shouldChange, "\(name): GPU tone behavior changed")
     }
   }
 

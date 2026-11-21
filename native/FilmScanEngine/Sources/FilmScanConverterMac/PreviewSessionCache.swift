@@ -90,7 +90,8 @@ struct PreviewSessionCache {
   }
 
   mutating func removeAll(except selectedKey: String?) {
-    for key in order where key != selectedKey { remove(forKey: key) }
+    entries = entries.filter { $0.key == selectedKey }
+    order.removeAll { $0 != selectedKey }
   }
 
   mutating func touch(_ key: String) {

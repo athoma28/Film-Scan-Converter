@@ -396,6 +396,7 @@ public enum ProtectedColorAdjustment {
     private let blueShift: Double
     private let greenShift: Double
     private let redShift: Double
+    private let displayShift: (red: Double, green: Double, blue: Double)?
 
     init(_ parameters: PhotoAdjustmentParameters) {
       recoveryAmount = parameters.warmHueRecovery ?? 0
@@ -413,6 +414,11 @@ public enum ProtectedColorAdjustment {
       blueShift = -temperature + tint
       greenShift = temperature * temperatureGreen + tint * tintGreen
       redShift = temperature + tint
+      displayShift =
+        parameters.usesPhotographicTone && (temperature != 0 || tint != 0)
+        ? FilmNegativeProcessing.linearRec2020ToSRGB(
+          red: redShift, green: greenShift, blue: blueShift)
+        : nil
     }
 
     func apply(blue: Double, green: Double, red: Double)
@@ -461,8 +467,13 @@ public enum ProtectedColorAdjustment {
       chromaG *= chromaFactor
       chromaR *= chromaFactor
 
-      let shiftMagnitude =
+      var shiftMagnitude =
         ProtectedColorAdjustment.opponentShiftScale * luminance * highlightProtection
+      if let displayShift {
+        shiftMagnitude = ProtectedColorAdjustment.protectedWhiteBalanceMagnitude(
+          shiftMagnitude, displayShift: displayShift,
+          red: neutralR + chromaR, green: neutralG + chromaG, blue: neutralB + chromaB)
+      }
       chromaB += blueShift * shiftMagnitude
       chromaG += greenShift * shiftMagnitude
       chromaR += redShift * shiftMagnitude
@@ -557,11 +568,19 @@ public enum ProtectedColorAdjustment {
 
     let temperature = min(max(parameters.temperatureShiftMired / 100, -1), 1)
     let tint = min(max(parameters.tint, -1), 1)
-    let shiftMagnitude = opponentShiftScale * luminance * highlightProtection
+    var shiftMagnitude = opponentShiftScale * luminance * highlightProtection
     // Both axes have zero Rec.2020 luminance. Positive temperature is warm;
     // positive tint moves from green toward magenta.
     let temperatureGreen = -(redLuminance - blueLuminance) / greenLuminance
     let tintGreen = -(redLuminance + blueLuminance) / greenLuminance
+    if parameters.usesPhotographicTone && (temperature != 0 || tint != 0) {
+      let direction = FilmNegativeProcessing.linearRec2020ToSRGB(
+        red: temperature + tint, green: temperature * temperatureGreen + tint * tintGreen,
+        blue: -temperature + tint)
+      shiftMagnitude = protectedWhiteBalanceMagnitude(
+        shiftMagnitude, displayShift: direction,
+        red: neutralR + chromaR, green: neutralG + chromaG, blue: neutralB + chromaB)
+    }
     chromaB += (-temperature + tint) * shiftMagnitude
     chromaG += (temperature * temperatureGreen + tint * tintGreen) * shiftMagnitude
     chromaR += (temperature + tint) * shiftMagnitude
@@ -600,6 +619,27 @@ public enum ProtectedColorAdjustment {
       neutralG + chromaG * amount,
       neutralR + chromaR * amount
     )
+  }
+
+  /// A Rec.2020 opponent shift can push linear sRGB below zero even when all
+  /// working channels are positive. The negative sRGB encoding then drives
+  /// display luma to black. Ease only the requested shift into the available
+  /// shadow headroom, preserving its direction, luminance, and over-white values.
+  private static func protectedWhiteBalanceMagnitude(
+    _ requested: Double, displayShift: (red: Double, green: Double, blue: Double),
+    red: Double, green: Double, blue: Double
+  ) -> Double {
+    let rgb = FilmNegativeProcessing.linearRec2020ToSRGB(red: red, green: green, blue: blue)
+    var limit = Double.infinity
+    if displayShift.red < 0 { limit = min(limit, rgb.red / -displayShift.red) }
+    if displayShift.green < 0 { limit = min(limit, rgb.green / -displayShift.green) }
+    if displayShift.blue < 0 { limit = min(limit, rgb.blue / -displayShift.blue) }
+    guard limit > 0 else { return 0 }
+    let knee = limit * 0.9
+    guard requested > knee else { return requested }
+    let excess = requested - knee
+    let margin = limit - knee
+    return knee + margin * (excess / (excess + margin))
   }
 
   private static func isInGamut(

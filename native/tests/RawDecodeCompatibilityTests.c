@@ -51,6 +51,71 @@ static void make_x_t5_color(libraw_data_t *raw) {
     raw->rawdata.color = raw->color;
 }
 
+static void check_half_size_phase(libraw_data_t *raw) {
+    make_x_t5(raw);
+    fsc_restore_legacy_raw_geometry(raw);
+    raw->sizes.iwidth = raw->sizes.width / 2;
+    raw->sizes.iheight = raw->sizes.height / 2;
+    const int width = raw->sizes.iwidth;
+    const int height = raw->sizes.iheight;
+    raw->params.half_size = 1;
+    const char *cfa[] = {"110112", "112110", "201021", "112110", "110112", "021201"};
+    for (int row = 0; row < 6; ++row) {
+        for (int col = 0; col < 6; ++col) raw->idata.xtrans[row][col] = cfa[row][col] - '0';
+    }
+    raw->image = (unsigned short (*)[4])calloc((size_t)width * height, sizeof(*raw->image));
+    assert(raw->image);
+    raw->image[0][0] = 7;
+    raw->image[1][1] = 19;
+    raw->image[2][0] = 10;
+    raw->image[width][0] = 17;
+    const int last = (height - 3) * width + width - 2;
+    raw->image[last - 1][2] = 65535;
+    raw->image[last + 1][2] = 65535;
+
+    // Other profiles never install the callback. Full-size, cropped, and
+    // unknown CFA layouts must still decline the correction inside it.
+    fsc_restore_legacy_half_size_phase(raw, 0);
+    raw->params.half_size = 0;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    raw->params.half_size = 1;
+    raw->makernotes.fuji.CropMode = 1;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    raw->makernotes.fuji.CropMode = 0;
+    raw->idata.xtrans[0][0] = 0;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    raw->idata.xtrans[0][0] = 1;
+    raw->sizes.iwidth--;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    raw->sizes.iwidth++;
+    raw->image[3][0] = 1;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    raw->image[3][0] = 0;
+    assert(raw->idata.filters == 9 && raw->image[1][0] == 0);
+
+    // Both earlier candidates have color, so LibRaw owns the normal CFA fill.
+    raw->image[1][2] = 31;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    assert(raw->idata.filters == 9 && raw->image[1][0] == 0);
+
+    // Column two has no red/blue. Test the older selector's second candidate.
+    raw->image[2][0] = 0;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    assert(raw->idata.filters == 0 && raw->image[2][2] == 15);
+
+    // Darken column one to reproduce the two historical RAFs. Verify the
+    // horizontal average, untouched green, row stride, and right-hand neighbor.
+    raw->idata.filters = 9;
+    raw->image[1][2] = 0;
+    raw->image[2][0] = 10;
+    fsc_restore_legacy_half_size_phase(raw, 1);
+    assert(raw->idata.filters == 0 && raw->image[1][0] == 8);
+    assert(raw->image[1][1] == 19 && raw->image[width + 1][0] == 0);
+    assert(raw->image[last][2] == 65535);
+    free(raw->image);
+    raw->image = NULL;
+}
+
 int main(void) {
     libraw_data_t *raw = (libraw_data_t *)calloc(1, sizeof(*raw));
     libraw_data_t *expected = (libraw_data_t *)calloc(1, sizeof(*expected));
@@ -131,6 +196,7 @@ int main(void) {
     raw->idata.dng_version = 0x01040000;
     expect_unchanged(raw, expected);
 
+    check_half_size_phase(raw);
     free(expected);
     free(raw);
     puts("RAW decode compatibility checks passed.");

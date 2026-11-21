@@ -4,9 +4,10 @@ import Foundation
 /// Saves browsing state separately from image corrections and transient history.
 final class OpenRollStore: Sendable {
   struct State: Codable, Equatable, Sendable {
-    var paths: [String]
-    var selection: String?
-    var selectedPaths: Set<String>
+    let paths: [String]
+    private let pathMembership: Set<String>
+    private(set) var selection: String?
+    private(set) var selectedPaths: Set<String> = []
 
     init(paths: [String], selection: String? = nil, selectedPaths: Set<String> = []) {
       var seen = Set<String>()
@@ -16,10 +17,17 @@ final class OpenRollStore: Sendable {
         }
         return normalized
       }
+      pathMembership = seen
+      select(selection, selectedPaths: selectedPaths)
+    }
+
+    /// Navigation reuses the immutable ordered paths and their membership.
+    mutating func select(_ selection: String?, selectedPaths: Set<String>) {
       self.selection = selection.flatMap(Self.normalizedPath).flatMap {
-        seen.contains($0) ? $0 : nil
+        pathMembership.contains($0) ? $0 : nil
       }
-      self.selectedPaths = Set(selectedPaths.compactMap(Self.normalizedPath)).intersection(seen)
+      self.selectedPaths = Set(selectedPaths.compactMap(Self.normalizedPath)).intersection(
+        pathMembership)
       if let selection = self.selection { self.selectedPaths.insert(selection) }
     }
 

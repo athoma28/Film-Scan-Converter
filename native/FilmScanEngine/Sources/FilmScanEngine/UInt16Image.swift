@@ -54,30 +54,39 @@ public struct UInt16Image: Equatable, Sendable {
 
   public func rotated(quarterTurns: Int, flipHorizontally: Bool = false) -> UInt16Image {
     let normalizedTurns = ((quarterTurns % 4) + 4) % 4
-    let rotated: UInt16Image
-
-    switch normalizedTurns {
-    case 0:
-      rotated = self
-    case 1:
-      rotated = remapped(width: height, height: width) { x, y in
+    // Horizontal mirroring is in the rotated output's coordinate space. Fold
+    // that coordinate into the source mapping to avoid a second image copy.
+    switch (normalizedTurns, flipHorizontally) {
+    case (0, false):
+      return self
+    case (0, true):
+      return remapped(width: width, height: height) { x, y in
+        (width - 1 - x, y)
+      }
+    case (1, false):
+      return remapped(width: height, height: width) { x, y in
         (y, height - 1 - x)
       }
-    case 2:
-      rotated = remapped(width: width, height: height) { x, y in
+    case (1, true):
+      return remapped(width: height, height: width) { x, y in
+        (y, x)
+      }
+    case (2, false):
+      return remapped(width: width, height: height) { x, y in
         (width - 1 - x, height - 1 - y)
       }
-    default:
-      rotated = remapped(width: height, height: width) { x, y in
+    case (2, true):
+      return remapped(width: width, height: height) { x, y in
+        (x, height - 1 - y)
+      }
+    case (3, false):
+      return remapped(width: height, height: width) { x, y in
         (width - 1 - y, x)
       }
-    }
-
-    guard flipHorizontally else {
-      return rotated
-    }
-    return rotated.remapped(width: rotated.width, height: rotated.height) { x, y in
-      (rotated.width - 1 - x, y)
+    default:
+      return remapped(width: height, height: width) { x, y in
+        (width - 1 - y, height - 1 - x)
+      }
     }
   }
 
@@ -87,29 +96,30 @@ public struct UInt16Image: Equatable, Sendable {
     }
 
     let frameSize = max(1, Int(Double(min(width, height) * percent) / 100.0))
-    var framed = padded(
-      top: frameSize,
-      bottom: frameSize,
-      left: frameSize,
-      right: frameSize
-    )
-
-    guard let aspectRatio else {
-      return framed
+    var top = frameSize
+    var bottom = frameSize
+    var left = frameSize
+    var right = frameSize
+    if let aspectRatio {
+      // Match the ratio decision and truncation of padding the framed image,
+      // but copy the source directly into the final white canvas.
+      let framedWidth = width + frameSize + frameSize
+      let framedHeight = height + frameSize + frameSize
+      let targetRatio = Double(aspectRatio.width) / Double(aspectRatio.height)
+      let currentRatio = Double(framedWidth) / Double(framedHeight)
+      if currentRatio > targetRatio {
+        let newHeight = Int(Double(framedWidth) / targetRatio)
+        let total = newHeight - framedHeight
+        top += total / 2
+        bottom += total - total / 2
+      } else {
+        let newWidth = Int(Double(framedHeight) * targetRatio)
+        let total = newWidth - framedWidth
+        left += total / 2
+        right += total - total / 2
+      }
     }
-
-    let targetRatio = Double(aspectRatio.width) / Double(aspectRatio.height)
-    let currentRatio = Double(framed.width) / Double(framed.height)
-    if currentRatio > targetRatio {
-      let newHeight = Int(Double(framed.width) / targetRatio)
-      let total = newHeight - framed.height
-      framed = framed.padded(top: total / 2, bottom: total - total / 2, left: 0, right: 0)
-    } else {
-      let newWidth = Int(Double(framed.height) * targetRatio)
-      let total = newWidth - framed.width
-      framed = framed.padded(top: 0, bottom: 0, left: total / 2, right: total - total / 2)
-    }
-    return framed
+    return padded(top: top, bottom: bottom, left: left, right: right)
   }
 
   public func resizedToFit(maxDimension: Int) -> UInt16Image {

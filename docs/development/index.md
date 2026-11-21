@@ -36,12 +36,25 @@ checkpoints. Git history retains superseded snapshots. Never present an older
 measurement as a fresh run. Documentation-only edits do not require refreshing RAW
 fixtures, full color galleries, or every benchmark.
 
+Use `python3 native/run-tests.py` for the broad fast regression base. Add relevant
+RAW, color and native UI scopes, or inspect `--changed-since <ref> --plan` before
+integration. Test infrastructure and releases require the comprehensive scope;
+the [test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md#native-regression)
+defines the boundaries and separate opt-in acceptance gates.
+
 The [September 25 UTC follow-through](roadmap-follow-through-2026-09-25.md)
 records the immediate workflow repairs, public-recipe color migration,
 photographic output checks, and perspective/frame-ratio changes.
 The [October 10–11 roadmap loop](roadmap-loop-2026-10-10.md) records settings
 recovery, export collisions, automatic dust-repair checks and fresh native
 workflow validation.
+The [October 22 follow-up](../performance/first-load-interaction-2026-10-22.md)
+repairs first-load look/geometry edits and records the initial curve-pointer
+regression. The [November 20 verification](native-macos.md#november-20-2026-standard-image-decoding-and-raw-compatibility)
+covers the native curve test, JPEG decoding and the X-T5 compatibility fix.
+The [large-roll and white-balance study](native-macos.md#november-20-2026-large-rolls-and-white-balance)
+records rapid RAW switching and the effect of Temperature and Tint on saturated
+colors.
 
 ## Build, Test, And Release
 
@@ -65,6 +78,18 @@ Start there for the complete history; the links below support current contracts.
 - [October 12 non-JPEG export](../performance/non-jpeg-export-2026-10-12.md):
   faster lossless PNG filtering, matched full-resolution measurements, unchanged
   TIFF/DNG writers, fresh preferences and rejected DNG packing work.
+- [October 12 UI consistency and work reuse](../performance/ui-work-reuse-2026-10-12.md):
+  native wheel/curve/framing fixes, retained preset-tile reveal, and brush-mask
+  preparation with bounded stage measurements and minimum-size appearance checks.
+- [October 12 UI follow-up](../performance/ui-follow-up-2026-10-12.md):
+  curve pointer editing, export cancellation and adaptive actions, and exact
+  dust-overlay bitmap preparation.
+- [October 14 edit responsiveness](../performance/edit-responsiveness-2026-10-14.md):
+  quick previews for short edits, deferred exact refinement, and isolated
+  inspector updates with current native-window measurements.
+- [October 14 geometry and RAW sharpening](../performance/geometry-iso-work-2026-10-14.md):
+  fewer full-image geometry copies and bounded low-ISO row workers, with exact
+  outputs, stage timings, physical-memory samples and retained timing variation.
 - [October 2 performance discovery](../performance/opportunities-2026-10-02.md):
   source audit that led to the completed implementation, with a measured RGBA8
   packing candidate rejected for regressions; remaining questions are in the index.

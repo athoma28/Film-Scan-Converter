@@ -299,8 +299,9 @@ final class NamedCorrectionPresetStore {
   func deletePreset(id: UUID) throws -> [NamedCorrectionPreset] {
     let stored = try readDocument()
     var presets = stored?.document.presets ?? []
-    guard presets.contains(where: { $0.id == id }) else { return sorted(presets) }
+    let previousCount = presets.count
     presets.removeAll { $0.id == id }
+    guard presets.count != previousCount else { return sorted(presets) }
     return try save(
       presets, legacyData: stored?.document.schemaVersion == 1 ? stored?.data : nil)
   }

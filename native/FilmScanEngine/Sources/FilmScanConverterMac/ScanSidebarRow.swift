@@ -50,6 +50,7 @@ struct ScanSidebarRow: View {
           .lineLimit(2)
           .truncationMode(.middle)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .help(url.standardizedFileURL.path)
 
         statusBadges
       }

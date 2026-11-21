@@ -2,7 +2,8 @@
 
 Film Scan Converter converts camera-scanned film negatives and slides in a
 native macOS application. The feature and usage guides describe the current
-0.3.0 Beta 1 source and its workflow. Download the documented release
+source build, including large-roll browsing and white-balance improvements
+made after the 0.3.0 Beta 1 release. Download
 [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1).
 See [Installation](installation.md) for download and source-build instructions.
 

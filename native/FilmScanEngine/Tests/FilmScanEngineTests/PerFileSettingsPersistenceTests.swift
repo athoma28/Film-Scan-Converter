@@ -85,13 +85,16 @@ struct PerFileSettingsPersistenceTests {
     #expect(!writer.hasUnsavedChanges)
   }
 
-  @Test("Failures are reported, flush throws, and retry keeps the full latest state")
-  func retriesFailureWithoutLosingDeltas() async throws {
+  @Test(
+    "Failures are reported, flush throws, and retry keeps the full latest state",
+    arguments: [false, true])
+  func retriesFailureWithoutLosingDeltas(retryBeforeNewDeltas: Bool) async throws {
     let probe = SettingsWriteProbe(failuresRemaining: 1)
     let writer = PerFileSettingsPersistence(
       initialState: empty, debounce: 60, maximumDelay: 60,
       save: probe.save, onFailure: probe.recordFailure)
     writer.submit(.set(path: "scan", parameters: parameters(exposure: 2), edited: true))
+    writer.submit(.set(path: "untouched", parameters: parameters(exposure: -2), edited: true))
     do {
       try await writer.flush()
       Issue.record("The failed save unexpectedly succeeded")
@@ -100,12 +103,30 @@ struct PerFileSettingsPersistenceTests {
     }
     #expect(writer.hasUnsavedChanges)
     #expect(probe.failureCount == 1)
+    #expect(probe.states.isEmpty)
+    if retryBeforeNewDeltas {
+      // Retry with no new mailbox delta: both failed values must survive in the
+      // writer's state even though the first attempt drained their pending entries.
+      try await writer.flush()
+      #expect(
+        probe.states == [
+          .init(
+            settingsByPath: [
+              "scan": parameters(exposure: 2), "untouched": parameters(exposure: -2),
+            ],
+            editedPaths: ["scan", "untouched"])
+        ])
+      #expect(!writer.hasUnsavedChanges)
+    }
+    // Also exercise new edits arriving before any successful retry. They must
+    // replace the failed scan value without discarding its untouched neighbour.
     writer.submit(.set(path: "scan", parameters: parameters(exposure: 3), edited: false))
     writer.submit(.set(path: "other", parameters: parameters(exposure: -1), edited: true))
     try await writer.flush()
     #expect(probe.states.last?.settingsByPath["scan"]?.photoAdjustments.exposureEV == 3)
     #expect(probe.states.last?.settingsByPath["other"]?.photoAdjustments.exposureEV == -1)
-    #expect(probe.states.last?.editedPaths == ["other"])
+    #expect(probe.states.last?.settingsByPath["untouched"] == parameters(exposure: -2))
+    #expect(probe.states.last?.editedPaths == ["other", "untouched"])
     #expect(!writer.hasUnsavedChanges)
   }
 

@@ -28,3 +28,14 @@ artifact schemas, measurement rules, and the procedure for adding new frames.
 The September 18 paired color/control study is active work, distinct from the
 older parked density-matrix calibration project. Historical study notes describe
 evidence, not blanket authorization to replace shipped defaults.
+
+## Efficient iteration
+
+Use `python3 native/run-tests.py` for the broad fast base while editing; add
+relevant `--scope ui`, `--scope raw` and `--scope color` checks on the final stable
+change, or inspect `--changed-since <ref> --plan`. Use `--scope full` for broad
+integration, test-infrastructure changes and release verification. Preserve
+affected RAW/Metal and opt-in acceptance gates beyond those Swift scopes. Read relevant
+test-guide sections and return failing cases plus report paths instead of full
+repeated logs. Preserve serialized/hardware test requirements, actual-render
+evidence and independent review where required.

@@ -38,6 +38,51 @@ static inline void fsc_restore_legacy_raw_geometry(libraw_data_t *raw) {
     // X-Trans pattern and the unpacked mosaic do not need modification.
 }
 
+static inline int fsc_has_legacy_x_t5_active_area(const libraw_data_t *raw) {
+    return fsc_is_legacy_x_t5(raw)
+        && raw->sizes.width == 7752 && raw->sizes.height == 5184
+        && raw->sizes.left_margin == 60 && raw->sizes.top_margin == 6;
+}
+
+// RawPy 0.25.1 / LibRaw 0.21.4 chose a half-size X-Trans fill phase from
+// scaled pixel values. LibRaw 0.22.3 correctly uses the CFA instead. On this
+// layout the first all-green 2x2 block is at the origin, so upstream fills
+// half-size columns 3, 6, ... on rows 0, 3, ... (it needs a left neighbor).
+// A dark corner can make RawPy choose column 1 or 2 first. Reproduce that
+// result only for the frozen profile, immediately before pre_interpolate.
+static inline void fsc_restore_legacy_half_size_phase(libraw_data_t *raw, int shrink) {
+    static const char verified_cfa[6][6] = {
+        {1,1,0,1,1,2}, {1,1,2,1,1,0}, {2,0,1,0,2,1},
+        {1,1,2,1,1,0}, {1,1,0,1,1,2}, {0,2,1,2,0,1}
+    };
+    if (!raw->params.half_size || shrink != 1 || !raw->image
+        || !fsc_has_legacy_x_t5_active_area(raw)
+        || raw->sizes.iwidth * 2 != raw->sizes.width
+        || raw->sizes.iheight * 2 != raw->sizes.height
+        || memcmp(raw->idata.xtrans, verified_cfa, sizeof(verified_cfa)) != 0
+        || raw->image[3][0] || raw->image[3][2]) {
+        return;
+    }
+    int phase = 1;
+    while (phase < 3 && (raw->image[phase][0] || raw->image[phase][2])) {
+        ++phase;
+    }
+    if (phase == 3) return;  // RawPy and the CFA agree.
+
+    const int width = raw->sizes.iwidth;
+    for (int row = 0; row < raw->sizes.iheight; row += 3) {
+        for (int col = phase; col < width - 1; col += 3) {
+            unsigned short (*pixel)[4] = raw->image + row * width + col;
+            for (int channel = 0; channel <= 2; channel += 2) {
+                pixel[0][channel] = (pixel[-1][channel] + pixel[1][channel]) / 2;
+            }
+        }
+    }
+    // The packed RGB image is ready. LibRaw still sets the half-size output
+    // dimensions, reports progress, and runs its exposure/output stages.
+    raw->idata.filters = 0;
+}
+
 // Call after unpack, which saves its internal raw_color flag into rawdata.
 // LibRaw 0.21.4 had no X-T5 matrix: its camera-WB output is the authority for
 // existing film looks and pixel fixtures. Only undo the known 0.22 matrix;
@@ -49,9 +94,7 @@ static inline void fsc_restore_legacy_raw_color(libraw_data_t *raw) {
         {-0.0514f, 0.1097f, 0.5848f},
         {0.f, 0.f, 0.f}
     };
-    if (!fsc_is_legacy_x_t5(raw)
-        || raw->sizes.width != 7752 || raw->sizes.height != 5184
-        || raw->sizes.left_margin != 60 || raw->sizes.top_margin != 6
+    if (!fsc_has_legacy_x_t5_active_area(raw)
         || memcmp(raw->color.cam_xyz, libraw_022_x_t5_xyz,
                   sizeof(libraw_022_x_t5_xyz)) != 0) {
         return;

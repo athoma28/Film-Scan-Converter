@@ -130,6 +130,16 @@ func currentWorkflowScenarios() -> [ComparisonScenario] {
           parameters: cropped))
     }
     if base.filmType.supportsColorCorrections {
+      for temperature in [-100.0, 100.0] {
+        for tint in [-1.0, 1.0] {
+          var recipe = LookRecipe.cleanInvert
+          recipe.photoAdjustments = .init(temperatureShiftMired: temperature, tint: tint)
+          scenarios.append(
+            .init(
+              name: "\(base.id)/white-balance/\(temperature)/\(tint)", family: "white-balance",
+              parameters: recipe.applying(to: inverted)))
+        }
+      }
       for value in [0.0, 0.55, 1.0] {
         var recipe = LookRecipe.cleanInvert
         recipe.photoAdjustments.warmHueRecovery = value

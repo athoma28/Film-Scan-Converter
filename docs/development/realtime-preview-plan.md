@@ -81,8 +81,13 @@ stale result, and then consumes the newest request. Completed point edits
 publish in revision order during a drag, while old source, selection, geometry,
 and comparison generations cannot publish. On a selected full-sensor RAW,
 supported whole-image point edits use the 2048px interaction source while
-preserving the full logical document size. Gesture release corrects the full source with current
-settings and retains a complete corrected raster. Panning and zooming a settled
+preserving the full logical document size. Gesture release preserves any queued
+final interaction preview before the serial render drain corrects the full source
+with current settings and retains a complete corrected raster. This gives
+keyboard and exact-value edits, which begin and end in one main-actor turn, the
+same quick preview opportunity as drags. New requests supersede deferred
+refinement; selection and comparison generations still reject obsolete work.
+Panning and zooming a settled
 image only change the native viewport; they submit no correction or statistics
 work. During active edits, Fit can scale to backing pixels and inspection can
 render a visible source region over a small overview. Returning to an unchanged
