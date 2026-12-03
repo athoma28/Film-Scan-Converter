@@ -73,6 +73,9 @@ jobs:
           else
             args+=(--scope full)
           fi
+          # SwiftPM skips coverage directory setup when running the discovered tests.
+          COVERAGE_JSON=$(swift test --package-path native/FilmScanEngine --show-codecov-path)
+          mkdir -p "$(dirname "$COVERAGE_JSON")"
           python3 native/run-tests.py "${args[@]}"
       - name: Upload native test selection and logs
         if: always()
