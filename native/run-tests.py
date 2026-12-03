@@ -147,7 +147,8 @@ def main(argv=None):
     parser.add_argument("--plan", action="store_true", help="Print selection without building or running tests")
     parser.add_argument("--configuration", choices=["debug", "release"], default="debug")
     parser.add_argument("--enable-code-coverage", action="store_true")
-    parser.add_argument("--skip-build", action="store_true", help="Use only after building the exact current sources/configuration")
+    parser.add_argument("--skip-build", action="store_true",
+                        help="Use an existing exact build for discovery and non-coverage tests")
     parser.add_argument("--output", type=Path, help="Fresh directory for inventory, full log and JSON summary")
     args = parser.parse_args(argv)
     cohorts = load_cohorts()
@@ -197,7 +198,10 @@ def main(argv=None):
         else:
             report["discoveredTests"] = len(inventory)
             report["selectedTests"] = sorted(inventory - set().union(set(), *map(set, excluded.values())))
-            command = swift + ["--skip-build", "--no-parallel"]
+            command = swift + ["--no-parallel"]
+            # SwiftPM 6.1 removes the coverage directory when it tests with --skip-build.
+            if not args.enable_code_coverage:
+                command.append("--skip-build")
             pattern = skip_pattern(cohorts, selected)
             if pattern:
                 command += ["--skip", pattern]

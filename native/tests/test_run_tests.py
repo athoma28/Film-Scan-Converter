@@ -113,6 +113,7 @@ class TestInvocation(unittest.TestCase):
         cases = [
             ([], set(), []),
             (["--scope", "raw", "--scope", "ui"], {"raw", "ui"}, []),
+            (["--enable-code-coverage"], set(), []),
             (["--scope", "full", "--skip-build", "--configuration", "release",
               "--enable-code-coverage"], {"raw", "color", "ui", "benchmarks"}, []),
             (["--scope", "ui", "--changed-since", "main"], {"raw", "color", "ui"},
@@ -146,7 +147,7 @@ class TestInvocation(unittest.TestCase):
                 self.assertEqual(report["testCommand"], command)
                 self.assertIn("list", listing)
                 self.assertIn("--no-parallel", command)
-                self.assertIn("--skip-build", command)
+                self.assertEqual("--skip-build" in command, "--enable-code-coverage" not in arguments)
                 self.assertEqual("--skip-build" in listing, "--skip-build" in arguments)
                 for invocation in (listing, command):
                     configuration = "release" if "release" in arguments else "debug"

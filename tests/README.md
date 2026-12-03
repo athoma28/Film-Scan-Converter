@@ -28,8 +28,10 @@ export collisions, cancellation, Undo/Redo, cache invalidation and injected RAW
 workflow regressions. It excludes only the audited methods in
 [`native/test-scopes.json`](../native/test-scopes.json), not whole files with
 names such as `PerformanceTests`. New unlisted tests run in the base. The runner
-builds once, checks every excluded selector against SwiftPM discovery, and runs
-the selected inventory serially. Renamed/missing selectors, mismatched executed
+checks every excluded selector against SwiftPM discovery and runs the selected
+inventory serially. Ordinary tests reuse the discovery build. Coverage runs use
+SwiftPM's incremental build and test path so the profiler writes its reports.
+Renamed/missing selectors, mismatched executed
 counts, a failed process or a missing passing completion summary fail the run.
 
 Add relevant expensive scopes rather than repeating every photographic check
@@ -63,8 +65,10 @@ mapping is a safety net, not a substitute for judging a change's dependencies.
 Each run writes a fresh `dist/native-tests/` directory containing full build/test
 logs and `summary.json` with exact selected/excluded methods, commands, change
 reasons, skips and failures. `--output` selects a fresh destination. Release mode
-is appropriate for timings; `--skip-build` is only for a previously built exact
-source/configuration. Selection reduces execution work, not necessarily compilation.
+is appropriate for timings. Use `--skip-build` with a previously built exact
+source/configuration to skip the discovery build. Coverage still uses the
+standard SwiftPM test invocation to write reports. Selection reduces execution
+work and may still require compilation.
 
 Check runner selection and failure handling without invoking Swift:
 

@@ -85,8 +85,8 @@ range since [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/relea
 - Both hosted CI lanes now use macOS 15 with Xcode 16.2 and 16.4 following
   the retirement of the GitHub-hosted macOS 14 image. macOS 14 remains the
   app's minimum OS. Explicit numeric types keep grading-wheel geometry
-  compatible with both Swift toolchains. CI prepares SwiftPM's report
-  directory before running instrumented tests.
+  compatible with both Swift toolchains. Instrumented tests use SwiftPM's
+  standard test invocation so it writes coverage reports.
 
 ### Verification and limitations
 
