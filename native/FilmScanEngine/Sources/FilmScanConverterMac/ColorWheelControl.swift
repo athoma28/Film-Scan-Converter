@@ -123,9 +123,11 @@ enum ColorWheelGeometry {
   ) -> CGPoint {
     let radians = hue * .pi / 180
     let distance = markerRadius(for: radius) * min(max(strength, 0), 1)
+    let horizontal: Double = cos(radians)
+    let vertical: Double = sin(radians)
     return CGPoint(
-      x: center.x + cos(radians) * distance,
-      y: center.y - sin(radians) * distance
+      x: center.x + CGFloat(horizontal) * distance,
+      y: center.y - CGFloat(vertical) * distance
     )
   }
 

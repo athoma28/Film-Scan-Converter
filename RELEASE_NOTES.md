@@ -84,7 +84,8 @@ range since [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/relea
   the maintained legacy Python workflows.
 - Both hosted CI lanes now use macOS 15 with Xcode 16.2 and 16.4 following
   the retirement of the GitHub-hosted macOS 14 image. macOS 14 remains the
-  app's minimum OS.
+  app's minimum OS. Explicit numeric types keep grading-wheel geometry
+  compatible with both Swift toolchains.
 
 ### Verification and limitations
 
