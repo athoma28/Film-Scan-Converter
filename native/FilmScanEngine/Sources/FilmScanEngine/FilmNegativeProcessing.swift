@@ -1633,17 +1633,23 @@ public enum FilmNegativeProcessing {
         filmBase: .colorCyanMask,
         confidence: cyanMask
       )
-    } else {
+    } else if hasSlideEvidence(
+      image: image, maxSamples: maxSamples, borderPercent: borderPercent
+    ) {
       classification = FilmClassification(
         filmType: .slide,
         filmBase: .slide,
-        confidence: max(0.55, 1.0 - orangeMaskScore)
+        confidence: 0.75
+      )
+    } else {
+      classification = FilmClassification(
+        filmType: .colourNegative,
+        filmBase: .colorC41,
+        confidence: orangeMaskScore
       )
     }
 
-    // A user-confirmed roll identity is deliberately weaker than confident
-    // per-image evidence. It only resolves the classifier's narrow uncertain
-    // band and never turns crop-only mode into an automatic film identity.
+    // A user-confirmed roll identity only resolves low-confidence results.
     guard classification.confidence < 0.65, let weakPrior else {
       return classification
     }
@@ -1717,22 +1723,12 @@ private func sampledMaskStats(
   maxSamples: Int,
   borderPercent: Double
 ) -> (agreement: Double, chromaMean: Double) {
-  let insetX = Int(Double(image.width) * min(max(borderPercent, 0), 40) / 100)
-  let insetY = Int(Double(image.height) * min(max(borderPercent, 0), 40) / 100)
-  let minX = min(insetX, max(image.width / 2 - 1, 0))
-  let minY = min(insetY, max(image.height / 2 - 1, 0))
-  let maxX = max(image.width - minX, minX + 1)
-  let maxY = max(image.height - minY, minY + 1)
-  let usableW = max(maxX - minX, 1)
-  let usableH = max(maxY - minY, 1)
-  let stride = max(1, Int((Double(usableW * usableH) / Double(max(maxSamples, 1))).squareRoot()))
+  let grid = interiorSampleGrid(image: image, maxSamples: maxSamples, borderPercent: borderPercent)
   var matched = 0
   var counted = 0
   var chromaSum = 0.0
-  var y = minY
-  while y < maxY {
-    var x = minX
-    while x < maxX {
+  for y in grid.y {
+    for x in grid.x {
       let base = (y * image.width + x) * 3
       let blue = Double(image.pixels[base])
       let green = Double(image.pixels[base + 1])
@@ -1752,12 +1748,60 @@ private func sampledMaskStats(
         chromaSum += (peak - min(blue, green, red)) / max(peak, 1)
         counted += 1
       }
-      x += stride
     }
-    y += stride
   }
   guard counted > 0 else { return (0, 0) }
   return (Double(matched) / Double(counted), chromaSum / Double(counted))
+}
+
+private func hasSlideEvidence(
+  image: UInt16Image,
+  maxSamples: Int,
+  borderPercent: Double
+) -> Bool {
+  let grid = interiorSampleGrid(image: image, maxSamples: maxSamples, borderPercent: borderPercent)
+  let fullScale = Double(UInt16.max)
+  var shadows = 0
+  var neutralHighlights = 0
+  var warm = 0
+  var cool = 0
+  var count = 0
+  for y in grid.y {
+    for x in grid.x {
+      let index = (y * image.width + x) * 3
+      let blue = Double(image.pixels[index])
+      let green = Double(image.pixels[index + 1])
+      let red = Double(image.pixels[index + 2])
+      let high = max(blue, green, red)
+      let low = min(blue, green, red)
+      if high < fullScale * 0.24 { shadows += 1 }
+      if low > fullScale * 0.54, low >= high * 0.90 { neutralHighlights += 1 }
+      if high > fullScale * 0.12, red == high, blue < red * 0.82 { warm += 1 }
+      if high > fullScale * 0.12, red < high * 0.82 { cool += 1 }
+      count += 1
+    }
+  }
+
+  // A bright neutral range and colors in both directions are evidence of a
+  // positive. An inconclusive mask alone is common on negative frames.
+  let minimumCoverage = Double(count) * 0.05
+  return count >= 16 && Double(min(shadows, neutralHighlights, warm, cool)) >= minimumCoverage
+}
+
+private func interiorSampleGrid(
+  image: UInt16Image,
+  maxSamples: Int,
+  borderPercent: Double
+) -> (x: StrideTo<Int>, y: StrideTo<Int>) {
+  let insetX = Int(Double(image.width) * min(max(borderPercent, 0), 40) / 100)
+  let insetY = Int(Double(image.height) * min(max(borderPercent, 0), 40) / 100)
+  let minX = min(insetX, max(image.width / 2 - 1, 0))
+  let minY = min(insetY, max(image.height / 2 - 1, 0))
+  let maxX = max(image.width - minX, minX + 1)
+  let maxY = max(image.height - minY, minY + 1)
+  let area = (maxX - minX) * (maxY - minY)
+  let step = max(1, Int((Double(area) / Double(max(maxSamples, 1))).squareRoot()))
+  return (stride(from: minX, to: maxX, by: step), stride(from: minY, to: maxY, by: step))
 }
 
 private func sampledChroma(image: UInt16Image, maxSamples: Int) -> (mean: Double, median: Double) {

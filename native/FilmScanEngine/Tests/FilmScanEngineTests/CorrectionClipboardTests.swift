@@ -8,6 +8,63 @@ import Testing
 @Suite("Correction clipboard caching and failures")
 @MainActor
 struct CorrectionClipboardTests {
+  @Test("Copy All Edits transfers the applied look, inversion, framing, and repairs")
+  func copiesFullImageEditsToAnotherScan() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("fsc-copy-all-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = PerFileSettingsStore(baseDirectory: directory)
+    let clipboard = CorrectionSettingsClipboard(pasteboard: CountingPasteboard())
+    let input = directory.appendingPathComponent("source.png")
+    try FilmFrameDetectionTests.keystonedScan().write(
+      to: input, format: .png, parameters: .init(format: .png))
+    let source = AppModel(settingsClipboard: clipboard)
+    defer { source.closeAllScans() }
+    source.importFiles([input])
+    try await waitForPreview(source)
+    source.setFilmBase(.colorCyanMask)
+    source.applyLookRecipe(.warm)
+    source.rotateClockwise()
+    source.setManualCrop(.init(x: 0.1, y: 0.15, width: 0.8, height: 0.7))
+    source.beginDustEditing()
+    let repair = try #require(
+      source.addDustRepair(
+        points: [.init(0.5, 0.5)], radius: 0.03, sourcePoint: .init(0.7, 0.7)))
+    await repair.value
+    source.endDustEditing()
+    source.copyCorrectionSettings()
+    let decodedSettings = try clipboard.read()
+    let settings = try #require(decodedSettings)
+    let savedEdits = try #require(settings.imageEdits)
+    #expect(savedEdits.dustRepairs.count == 1)
+    #expect(savedEdits.filmNegativeParams.measuredMedians == nil)
+
+    let target = directory.appendingPathComponent("target.png")
+    try FileManager.default.copyItem(at: input, to: target)
+    let destination = AppModel(settingsStore: store, settingsClipboard: clipboard)
+    defer { destination.closeAllScans() }
+    destination.importFiles([target])
+    try await waitForPreview(destination)
+    destination.setFilmBase(.slide)
+    let before = destination.parameters
+
+    destination.pasteCorrectionSettings()
+    var pasted = destination.parameters
+    #expect(pasted.filmNegativeParams.measuredMedians != nil)
+    pasted.filmNegativeParams.measuredMedians = nil
+    #expect(pasted == savedEdits)
+    #expect(destination.appliedPresetName == LookRecipe.warm.title)
+    #expect(destination.manualCrop == savedEdits.manualCrop)
+    #expect(destination.undoActionName == "Paste All Edits")
+    destination.undo()
+    #expect(destination.parameters == before)
+    destination.redo()
+    #expect(FilmBase.resolved(from: destination.parameters) == .colorCyanMask)
+    try await destination.flushSettings()
+    #expect(try store.loadState().settingsByPath[target.path] == savedEdits)
+  }
+
   @Test("Repeated inspector checks read each clipboard revision only once")
   func inspectorChecksReuseClipboard() throws {
     let pasteboard = CountingPasteboard()
@@ -185,12 +242,16 @@ struct CorrectionClipboardTests {
         forResource: "input", withExtension: "png", subdirectory: "Fixtures/decode_png8"))
     let model = AppModel(settingsStore: store, settingsClipboard: clipboard)
     model.importFiles([input])
+    try await waitForPreview(model)
+    return model
+  }
+
+  private func waitForPreview(_ model: AppModel) async throws {
     let deadline = ContinuousClock.now + .seconds(15)
     while model.isLoading || model.isRendering || model.previewImage == nil {
       try #require(ContinuousClock.now < deadline, "Timed out waiting for clipboard workflow")
       try await Task.sleep(for: .milliseconds(2))
     }
-    return model
   }
 }
 

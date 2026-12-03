@@ -502,26 +502,51 @@ struct FilmNegativeProcessingTests {
     #expect(classification.confidence >= 0.75)
   }
 
-  @Test("Classifier leaves positive slide without film negative inversion")
+  @Test("Positive slide evidence wins even with a negative roll hint")
   func classifierIdentifiesSlide() {
     let image = repeatedImage(
       width: 8,
       height: 8,
       bgr: [
+        (blue: 4_000, green: 5_000, red: 5_000),
+        (blue: 50_000, green: 51_000, red: 49_000),
         (blue: 28_000, green: 23_000, red: 18_000),
-        (blue: 8_000, green: 27_000, red: 12_000),
-        (blue: 34_000, green: 18_000, red: 31_000),
+        (blue: 11_000, green: 18_000, red: 26_000),
+        (blue: 21_000, green: 27_000, red: 24_000),
+      ]
+    )
+
+    let classification = FilmNegativeProcessing.classifyFilmScan(image: image)
+    let withPrior = FilmNegativeProcessing.classifyFilmScan(
+      image: image,
+      weakPrior: .colourNegative
+    )
+
+    #expect(classification.filmType == .slide)
+    #expect(classification.filmBase == .slide)
+    #expect(withPrior == classification)
+  }
+
+  @Test("Bright neutrals, shadows and a single color cast do not imply a slide")
+  func classifierRejectsSlideForSingleColorCast() {
+    let image = repeatedImage(
+      width: 8,
+      height: 8,
+      bgr: [
+        (blue: 4_000, green: 5_000, red: 5_000),
+        (blue: 50_000, green: 51_000, red: 49_000),
+        (blue: 17_000, green: 40_000, red: 22_000),
+        (blue: 11_000, green: 31_000, red: 14_000),
       ]
     )
 
     let classification = FilmNegativeProcessing.classifyFilmScan(image: image)
 
-    #expect(classification.filmType == .slide)
-    #expect(classification.filmBase == .slide)
-    #expect(classification.confidence >= 0.55)
+    #expect(classification.filmBase == .colorC41)
+    #expect(classification.confidence < 0.45)
   }
 
-  @Test("Weak same-roll prior only breaks an ambiguous classification")
+  @Test("Ambiguous scans default to C-41 unless a roll hint supplies their identity")
   func classifierUsesWeakSameRollPriorForAmbiguousScan() {
     let ambiguous = repeatedImage(
       width: 8,
@@ -535,26 +560,19 @@ struct FilmNegativeProcessingTests {
     let withoutPrior = FilmNegativeProcessing.classifyFilmScan(image: ambiguous)
     let withPrior = FilmNegativeProcessing.classifyFilmScan(
       image: ambiguous,
-      weakPrior: .colourNegative
+      weakPrior: .slide
     )
 
-    #expect(withoutPrior.filmType == .slide)
-    #expect(withoutPrior.confidence < 0.65)
-    #expect(withPrior.filmType == .colourNegative)
-    #expect(withPrior.filmBase == .colorC41)
+    #expect(withoutPrior.filmType == .colourNegative)
+    #expect(withoutPrior.filmBase == .colorC41)
+    #expect(withoutPrior.confidence < 0.45)
+    #expect(withPrior.filmType == .slide)
+    #expect(withPrior.filmBase == .slide)
     #expect(withPrior.confidence == withoutPrior.confidence)
   }
 
-  @Test("Strong slide and black-and-white evidence override a same-roll prior")
+  @Test("Strong black-and-white evidence overrides a same-roll prior")
   func classifierKeepsStrongEvidenceOverSameRollPrior() {
-    let slide = repeatedImage(
-      width: 8,
-      height: 8,
-      bgr: [
-        (blue: 34_000, green: 18_000, red: 12_000),
-        (blue: 9_000, green: 29_000, red: 15_000),
-      ]
-    )
     let blackAndWhite = repeatedImage(
       width: 8,
       height: 8,
@@ -564,12 +582,6 @@ struct FilmNegativeProcessingTests {
       ]
     )
 
-    #expect(
-      FilmNegativeProcessing.classifyFilmScan(
-        image: slide,
-        weakPrior: .colourNegative
-      ).filmType == .slide
-    )
     #expect(
       FilmNegativeProcessing.classifyFilmScan(
         image: blackAndWhite,

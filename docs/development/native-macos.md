@@ -19,10 +19,10 @@ below identify actual tests and measurements.
 
 ## Release Position
 
-The native Swift/SwiftUI app is the primary product. The latest release recorded
-in this repository is [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1),
-version 0.3.0/build 4, an ad-hoc-signed Apple Silicon build for macOS 14 or later.
-Later checkout changes and local packages do not establish a newer public release.
+The native Swift/SwiftUI app is the primary product.
+[0.4.0](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.4.0),
+build 6, is an ad-hoc-signed technical prerelease for Apple Silicon Macs on
+macOS 14 or later. The release page records build-specific checks and assets.
 
 The packager assembles and validates self-contained app/ZIP artifacts and
 supports Developer ID signing and notarization. A notarized distribution,

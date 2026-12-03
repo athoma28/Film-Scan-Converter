@@ -1,14 +1,10 @@
 # How To Use
 
-This guide describes the current native source build. It includes changes to
-roll navigation and white balance made after the packaged beta.
-[0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1)
-is the latest release recorded here, including Selective Sync & Paste,
-Original Folders export defaults, Dust & Repair, and open-roll recovery.
-Its release notes describe the exact binary and validation.
-See [Installation](installation.md) for
-download and source-build paths. Python instructions are in
-[Legacy Usage](legacy-usage.md).
+This guide describes the current native app workflow. See
+[0.4.0 release notes](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.4.0)
+for the changes and verification of the downloadable build.
+[Installation](installation.md) covers downloads and source builds.
+[Legacy Usage](legacy-usage.md) covers the Python app.
 
 ## Import And Inspect
 
@@ -151,11 +147,12 @@ new response; Undo restores the prior version and appearance. Version 1 edits
 still require **Update Tone Controls** first. Built-in looks retain their saved
 starting appearance until you edit one of those controls.
 
-Copy/paste transfers the current slider snapshot without changing the
-destination's geometry, film base, or calibration. Old correction documents are
-migrated to public adjustments; their inversion/calibration settings are not
-transferred. The ellipsis menu contains **Apply Look
-to Selected** and **Apply Settings to All Open Files**.
+Use **Copy All Edits** and **Paste All Edits** in the Corrections menu, or
+Command-C and Command-V while a scan has focus. The transfer includes the look,
+film base and inversion, framing, calibration, and saved healing strokes.
+The destination gets its own automatic film-base measurements. Older clipboard
+documents transfer only their public adjustments. The ellipsis menu contains
+**Apply Look to Selected** and **Apply Settings to All Open Files**.
 
 Expand **Selective Sync & Paste** to choose Exposure, Tone, Color & Balance,
 Curves, and Grading. Exposure starts unchecked so each frame can keep its own
@@ -179,13 +176,16 @@ intact. Relaunch restores saved settings and starts fresh undo history.
 
 In **Orientation**, rotate or flip the image. **Straighten Edge…** accepts two
 points on an edge and aligns it to the nearest horizontal or vertical axis.
+The **Corrections** menu also offers **Film Base**, **Rotate Left**, and
+**Rotate Right**.
 
 In **Crop & Framing**:
 
-- **Auto Frame** detects a film frame using the threshold controls. Read the
-  status below the controls if no frame is found. Changing thresholds or framing,
-  or receiving a newer scan preview, cancels pending detection; run it again for
-  the current image.
+- **Auto Frame** looks for the exposed picture inside the film borders and
+  corrects perspective when it finds four reliable, skewed edges. Adjust Dark
+  or Light Threshold to use brightness-based detection. Check the status below
+  the controls if no frame is found. Changing thresholds or framing, or receiving
+  a newer scan preview, cancels pending detection.
 - **Perspective** exposes four corner reticles, a grid, and a magnified loupe.
   Drag to the film edges; hold Option to bypass parallel-edge assistance.
 - **Manual Crop** reveals the full straightened canvas. Drag a rectangle, adjust
@@ -274,6 +274,8 @@ to no compression and optionally supports LZW. DNG contains processed 16-bit RGB
 in output-referred linear sRGB; TIFF has broader viewer compatibility.
 
 **Export Selected** follows sidebar order; **Export All** queues every import.
+**File → Quick Export JPEG** saves the selected scans beside their source files
+as 95%-quality JPEGs with the image edits applied and no added border or padding.
 During export, **Add Selected** appends independent jobs using the currently
 shown format, destination, compression, and framing settings. Duplicate jobs
 are allowed and receive collision-safe names. Changing the export controls does
@@ -313,5 +315,6 @@ the PDF appears only after every scan succeeds.
 | Fit / 100% preview pixels | Command-0 / Command-1 |
 | Zoom in / out | Command-plus / minus |
 | Undo / redo | Command-Z / Command-Shift-Z |
-| Copy / paste corrections | Option-Command-C / V |
+| Copy / paste all edits | Command-C / Command-V |
+| Quick Export JPEG | Option-Command-E |
 | Export selected / all | Command-E / Command-Shift-E |

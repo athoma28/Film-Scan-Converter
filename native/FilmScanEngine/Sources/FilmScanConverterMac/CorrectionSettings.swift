@@ -25,8 +25,8 @@ enum CorrectionAdjustmentGroup: String, CaseIterable, Identifiable {
   static let defaultForSync = all.subtracting([.exposure])
 }
 
-/// A slider/curve/wheel snapshot that can move between scans without changing
-/// film base, invert IDs, or geometry.
+/// A look recipe for selective transfer, with an optional full image edit
+/// snapshot for the clipboard's Copy All Edits command.
 struct CorrectionSettings: Codable, Equatable {
   enum SettingsError: Error, Equatable {
     case unsupportedSchemaVersion(Int)
@@ -44,20 +44,24 @@ struct CorrectionSettings: Codable, Equatable {
 
   let schemaVersion: Int
   let recipe: LookRecipe
+  let imageEdits: ProcessingParameters?
 
-  init(capturing parameters: ProcessingParameters) {
-    schemaVersion = Self.currentSchemaVersion
-    recipe = LookRecipe.capturing(
+  init(capturing parameters: ProcessingParameters, includesImageEdits: Bool = false) {
+    let recipe = LookRecipe.capturing(
       parameters,
       id: "snapshot",
       title: "Snapshot",
       recommendedFilmBases: FilmBase.allCases
     )
+    var edits = parameters
+    edits.filmNegativeParams.measuredMedians = nil
+    self.init(recipe: recipe, imageEdits: includesImageEdits ? edits : nil)
   }
 
-  init(recipe: LookRecipe) {
+  init(recipe: LookRecipe, imageEdits: ProcessingParameters? = nil) {
     schemaVersion = Self.currentSchemaVersion
     self.recipe = recipe
+    self.imageEdits = imageEdits
   }
 
   func applying(to destination: ProcessingParameters) -> ProcessingParameters {
@@ -192,6 +196,7 @@ struct CorrectionSettings: Codable, Equatable {
     case schemaVersion
     case recipe
     case parameters
+    case imageEdits
   }
 
   init(from decoder: Decoder) throws {
@@ -204,7 +209,9 @@ struct CorrectionSettings: Codable, Equatable {
       let parameters = try container.decode(ProcessingParameters.self, forKey: .parameters)
       self.init(capturing: parameters)
     case Self.currentSchemaVersion:
-      self.init(recipe: try container.decode(LookRecipe.self, forKey: .recipe))
+      self.init(
+        recipe: try container.decode(LookRecipe.self, forKey: .recipe),
+        imageEdits: try container.decodeIfPresent(ProcessingParameters.self, forKey: .imageEdits))
     default:
       throw SettingsError.unsupportedSchemaVersion(version)
     }
@@ -214,6 +221,7 @@ struct CorrectionSettings: Codable, Equatable {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(schemaVersion, forKey: .schemaVersion)
     try container.encode(recipe, forKey: .recipe)
+    try container.encodeIfPresent(imageEdits, forKey: .imageEdits)
   }
 }
 

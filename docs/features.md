@@ -56,6 +56,8 @@ verification.
 ## Develop
 
 - **Film Base**: Color C-41, color cyan-mask, B&W negative, Slide, or Original.
+  Automatic detection requires strong evidence to choose Slide. You can choose
+  it directly from the Corrections menu or the Film Base picker.
   Classification guesses new scans and applies the first recommended factory
   look as a starting point; the user can override either choice. Each base has
   one invert. Color negatives use density-print inversion with a generic C-41
@@ -134,11 +136,12 @@ verification.
   Successful async framing/repair actions and full-settings paste have separate
   undo steps, including when a gesture is active. Background saves coalesce rapid
   edits; normal quit waits for pending saves.
-- Correction copy/paste and selected/all look application transfer public
-  adjustments and preserve destination geometry, film base, and calibration.
-  A factory look, saved preset, or pasted correction applied during first loading
-  waits for the scan's automatic film-base choice and retains its adjustment
-  values. A previously saved Original scan stays Original.
+- Copy All Edits and Paste All Edits transfer the applied look, inversion,
+  framing, calibration, and saved healing strokes. Command-C and Command-V
+  work from the scan workspace. Presets, older clipboard snapshots, and
+  selected/all look application transfer public adjustments and preserve each
+  destination's film base, calibration, and framing. A look applied during first
+  loading waits for automatic film-base selection and retains its adjustments.
   Rotation, flip, and detection-threshold edits made during first loading also
   retain automatic film-base selection.
   Version-one presets migrate to these snapshots; the first save/delete keeps

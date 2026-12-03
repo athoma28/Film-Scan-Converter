@@ -11,6 +11,35 @@ import UniformTypeIdentifiers
 @Suite("Original-folder export destinations", .serialized)
 @MainActor
 struct ExportDestinationTests {
+  @Test("Quick Export JPEG uses source folders and JPEG defaults with edits")
+  func quickExportUsesJPEGDefaults() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let source = try fixture.scan(named: "scan.png", in: fixture.firstDirectory)
+    let original = try StandardImageDecoder.decode(source)
+    let model = try await loadedModel([source])
+    defer { close(model) }
+    model.setFilmBase(.original)
+    model.rotateClockwise()
+    model.setExportDestinationDirectory(fixture.commonDirectory)
+    model.setExportFormat(.tiff)
+    model.setExportFramePercent(20)
+    model.setJpegQuality(0.25)
+
+    model.quickExportJPEG()
+    try await waitUntil { !model.isExporting }
+
+    #expect(model.exportErrors.isEmpty)
+    let output = fixture.firstDirectory.appendingPathComponent("scan.jpeg")
+    try expectImage(at: output, type: .jpeg, width: original.height, height: original.width)
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: fixture.commonDirectory.path).isEmpty)
+    #expect(model.exportParameters.format == .tiff)
+    #expect(model.exportParameters.framePercent == 20)
+    #expect(model.exportParameters.jpegQuality == 0.25)
+    #expect(model.exportParameters.destinationDirectory == fixture.commonDirectory)
+  }
+
   @Test(
     "A file created after enqueue is preserved and the next export chooses a new name",
     arguments: ExportFormat.allCases)
@@ -261,12 +290,12 @@ struct ExportDestinationTests {
     model.loadSelection()
   }
 
-  private func expectImage(at url: URL, type: UTType) throws {
+  private func expectImage(at url: URL, type: UTType, width: Int = 216, height: Int = 144) throws {
     let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
     #expect(CGImageSourceGetType(source) as String? == type.identifier)
     let decoded = try StandardImageDecoder.decode(url)
-    #expect(decoded.width == 216)
-    #expect(decoded.height == 144)
+    #expect(decoded.width == width)
+    #expect(decoded.height == height)
     #expect(decoded.channels == 3)
   }
 

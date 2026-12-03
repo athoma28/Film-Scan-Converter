@@ -398,7 +398,7 @@ final class AppModel {
   private var flatFieldLoadGeneration = 0
   var flatFieldDecoder: (@Sendable (URL) throws -> UInt16Image)?
   typealias CropDetectionResult = (
-    threshold: UInt16Image, rect: RotatedRect, contourPoints: [SIMD2<Double>]
+    threshold: UInt16Image, rect: RotatedRect, perspective: PerspectiveCrop?
   )
   /// Holds native frame detection at a deterministic boundary in integration tests.
   var cropDetectionWorker: (@Sendable (UInt16Image, Int, Int, Int) -> CropDetectionResult?)?
@@ -1837,11 +1837,16 @@ final class AppModel {
     (try? settingsClipboard.read()) != nil
   }
 
+  var canCopyImageEdits: Bool {
+    selection != nil && parameters.pendingFilmBaseInitialization == nil
+  }
+
   var adjustmentTransferGroups = CorrectionAdjustmentGroup.defaultForSync
 
   func copyCorrectionSettings() {
     do {
-      try settingsClipboard.write(CorrectionSettings(capturing: parameters))
+      try settingsClipboard.write(
+        CorrectionSettings(capturing: parameters, includesImageEdits: canCopyImageEdits))
       settingsStatus = "Correction settings copied."
     } catch {
       settingsStatus = "Correction settings could not be copied."
@@ -1855,7 +1860,22 @@ final class AppModel {
         return
       }
       endEditingGesture()
-      applyCorrectionSettings(settings, actionName: "Paste Corrections")
+      if selection != nil, var edits = settings.imageEdits {
+        edits.filmBaseChosenByUser = true
+        edits.pendingFilmBaseInitialization = nil
+        if edits.filmType == .colourNegative || edits.filmType == .blackAndWhiteNegative {
+          edits.filmNegativeParams.measuredMedians = computeFilmNegativeMedians()
+        }
+        cropRect = edits.cropRect
+        perspectiveCrop = edits.perspectiveCrop
+        manualCrop = edits.manualCrop
+        straightenAngle = edits.straightenAngle
+        cropThresholdPreview = nil
+        cropStatus = ""
+        updateParameters(actionName: "Paste All Edits", immediate: true) { $0 = edits }
+      } else {
+        applyCorrectionSettings(settings, actionName: "Paste Corrections")
+      }
       settingsStatus = "Correction settings pasted."
     } catch {
       settingsStatus = "Clipboard correction settings are not valid."
@@ -2171,12 +2191,20 @@ final class AppModel {
   }
 
   func exportSelected() {
+    exportSelected(using: exportParameters)
+  }
+
+  func quickExportJPEG() {
+    exportSelected(using: ExportParameters(format: .jpeg))
+  }
+
+  private func exportSelected(using options: ExportParameters) {
     let urls = consolidatedExportURLs(orderedSelectedFiles)
     guard !urls.isEmpty else {
       setStatus("No image selected for export.", kind: .error)
       return
     }
-    exportFiles(urls)
+    exportFiles(urls, exportParams: options)
   }
 
   func exportAll() {
@@ -2184,7 +2212,7 @@ final class AppModel {
       setStatus("No images to export.", kind: .error)
       return
     }
-    exportFiles(consolidatedExportURLs(files))
+    exportFiles(consolidatedExportURLs(files), exportParams: exportParameters)
   }
 
   func exportContactSheet(allFiles: Bool = false) {
@@ -2690,16 +2718,16 @@ final class AppModel {
       }
       let worker = Task.detached(priority: .userInitiated) { () -> CropDetectionResult? in
         guard !Task.isCancelled else { return nil }
-        let result: CropDetectionResult?
         if let detectionWorker {
-          result = detectionWorker(source, dark, light, maxDim)
-        } else {
-          let threshold = source.getThreshold(darkThreshold: dark, lightThreshold: light)
-          guard !Task.isCancelled else { return nil }
-          result = ContourDetection.findOptimalCrop(threshold: threshold, maxDimension: maxDim)
+          return detectionWorker(source, dark, light, maxDim)
         }
-        guard !Task.isCancelled else { return nil }
-        return result
+        guard
+          let result = FilmFrameDetection.detect(
+            in: source, darkThreshold: dark, lightThreshold: light, maxDimension: maxDim)
+        else {
+          return nil
+        }
+        return (result.threshold, result.rect, result.perspectiveCrop)
       }
       // Synchronous threshold/contour work drains before this task completes.
       let result = await withTaskCancellationHandler {
@@ -2726,17 +2754,25 @@ final class AppModel {
         return
       }
       self.performDiscreteEditingCompletion {
-        self.setCropRect(result.rect)
+        if let perspective = result.perspective {
+          self.applyPerspectiveCrop(perspective, actionName: "Detect Frame")
+        } else {
+          self.setCropRect(result.rect)
+        }
       }
       self.cropThresholdPreview = result.threshold
-      self.cropStatus = String(
-        format: "Crop: %.1f°  w:%.3f  h:%.3f  at (%.3f, %.3f)",
-        result.rect.angle,
-        result.rect.width,
-        result.rect.height,
-        result.rect.centerX,
-        result.rect.centerY
-      )
+      if result.perspective != nil {
+        self.cropStatus = "Frame detected and perspective corrected."
+      } else {
+        self.cropStatus = String(
+          format: "Crop: %.1f°  w:%.3f  h:%.3f  at (%.3f, %.3f)",
+          result.rect.angle,
+          result.rect.width,
+          result.rect.height,
+          result.rect.centerX,
+          result.rect.centerY
+        )
+      }
     }
     return cropDetectionTask
   }
@@ -3181,6 +3217,10 @@ final class AppModel {
       cropStatus = "Keep the four corners in clockwise order."
       return
     }
+    applyPerspectiveCrop(crop, actionName: "Perspective")
+  }
+
+  private func applyPerspectiveCrop(_ crop: PerspectiveCrop, actionName: String) {
     if crop == perspectiveCrop { return }
     let historyBefore = currentEditingSnapshot()
     cancelCropDetection()
@@ -3197,7 +3237,7 @@ final class AppModel {
     if !isPreviewingSourceGeometry {
       scheduleRender(immediate: true)
     }
-    recordCurrentEdit(actionName: "Perspective", before: historyBefore)
+    recordCurrentEdit(actionName: actionName, before: historyBefore)
   }
 
   func clearPerspectiveCrop() {
@@ -3473,7 +3513,7 @@ final class AppModel {
       pixels: pixels)
   }
 
-  private func exportFiles(_ urls: [URL]) {
+  private func exportFiles(_ urls: [URL], exportParams: ExportParameters) {
     guard flatFieldLoadTask == nil else {
       setStatus("Wait for flat-field loading to finish before exporting.")
       return
@@ -3497,7 +3537,6 @@ final class AppModel {
     cancelPredecode()
     cancelScanStackUpgradePreservingPreview()
 
-    let exportParams = exportParameters
     do {
       let destinations = try reserveDestinationURLs(
         for: urls, destinationDirectory: exportParams.destinationDirectory,

@@ -3,12 +3,33 @@ import FilmScanEngine
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidations {
   weak var model: AppModel?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApplication.shared.setActivationPolicy(.regular)
     NSApplication.shared.activate(ignoringOtherApps: true)
+  }
+
+  // AppKit reaches the application delegate after the window's first
+  // responder, so field editors keep their standard text shortcuts.
+  @objc func copy(_ sender: Any?) {
+    guard let model, model.canCopyImageEdits else { return }
+    model.copyCorrectionSettings()
+  }
+
+  @objc func paste(_ sender: Any?) {
+    guard let model, model.selection != nil else { return }
+    model.pasteCorrectionSettings()
+  }
+
+  func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    switch item.action {
+    case #selector(copy(_:)): model?.canCopyImageEdits == true
+    case #selector(paste(_:)):
+      model?.selection != nil && model?.canPasteCorrectionSettings == true
+    default: true
+    }
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -134,6 +155,14 @@ struct FilmScanConverterMacApp: App {
           model.selectedExportItemCount == 0 || model.isExporting || model.isLoading
             || model.isBuildingScanStack)
 
+        Button("Quick Export JPEG", action: model.quickExportJPEG)
+          .keyboardShortcut("e", modifiers: [.command, .option])
+          .disabled(
+            model.selectedExportItemCount == 0 || model.isExporting || model.isLoading
+              || model.isBuildingScanStack
+          )
+          .help("Export selected scans as JPEGs beside their source files")
+
         Button("Export All") {
           model.exportAll()
         }
@@ -154,17 +183,32 @@ struct FilmScanConverterMacApp: App {
       }
 
       CommandMenu("Corrections") {
-        Button("Copy Correction Settings") {
-          model.copyCorrectionSettings()
+        Picker(
+          "Film Base",
+          selection: Binding(
+            get: { FilmBase.resolved(from: model.parameters) },
+            set: { model.setFilmBase($0) })
+        ) {
+          ForEach(FilmBase.allCases) { base in
+            Text(base.title).tag(base)
+          }
         }
-        .keyboardShortcut("c", modifiers: [.command, .option])
         .disabled(model.selection == nil)
 
-        Button("Paste Correction Settings") {
-          model.pasteCorrectionSettings()
-        }
-        .keyboardShortcut("v", modifiers: [.command, .option])
-        .disabled(model.selection == nil || !model.canPasteCorrectionSettings)
+        Button("Rotate Left", action: model.rotateCounterclockwise)
+          .disabled(model.selection == nil)
+        Button("Rotate Right", action: model.rotateClockwise)
+          .disabled(model.selection == nil)
+
+        Divider()
+
+        Button("Copy All Edits", action: model.copyCorrectionSettings)
+          .keyboardShortcut("c", modifiers: [.command, .option])
+          .disabled(!model.canCopyImageEdits)
+
+        Button("Paste All Edits", action: model.pasteCorrectionSettings)
+          .keyboardShortcut("v", modifiers: [.command, .option])
+          .disabled(model.selection == nil || !model.canPasteCorrectionSettings)
 
         Menu("Selective Sync & Paste") {
           ForEach(CorrectionAdjustmentGroup.allCases) { group in

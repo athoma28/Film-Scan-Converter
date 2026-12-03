@@ -601,16 +601,17 @@ struct ContentView: View {
           Image(systemName: "doc.on.doc")
             .frame(width: 16)
         }
-        .accessibilityLabel("Copy corrections")
-        .help("Copy corrections (⌘⌥C)")
+        .disabled(!model.canCopyImageEdits)
+        .accessibilityLabel("Copy all edits")
+        .help("Copy all edits (⌘C)")
 
         Button(action: model.pasteCorrectionSettings) {
           Image(systemName: "doc.on.clipboard")
             .frame(width: 16)
         }
         .disabled(!model.canPasteCorrectionSettings)
-        .accessibilityLabel("Paste corrections")
-        .help("Paste corrections (⌘⌥V)")
+        .accessibilityLabel("Paste all edits")
+        .help("Paste all edits (⌘V)")
 
         Spacer()
 

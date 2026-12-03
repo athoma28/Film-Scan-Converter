@@ -9,7 +9,7 @@ elsewhere:
 - [Feature inventory](../docs/features.md)
 - [Release runbook](../docs/development/native-release.md)
 
-This is the current source contract for the 0.3.0 Beta 1 workflow.
+This is the current source contract for the native workflow.
 The [release notes](../RELEASE_NOTES.md) describe individual packaged builds;
 the [test guide](../tests/README.md) owns check selection and fixture requirements.
 For experiments, use the [research index](../docs/research/index.md) and

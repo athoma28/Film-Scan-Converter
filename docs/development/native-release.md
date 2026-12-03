@@ -23,7 +23,7 @@ are met:
   with the hardened runtime, submits to Apple, staples, validates the ticket,
   and runs Gatekeeper assessment before rebuilding the final ZIP.
 
-The 0.3.0 Beta 1 release recorded here is an ad-hoc-signed technical beta. Each new
+Version 0.4.0 is an ad-hoc-signed technical prerelease. Each new
 published artifact must have its own version/build and matching source commit. Successful local
 assembly is not evidence of notarization or an independent-Mac installation.
 
@@ -37,13 +37,13 @@ mode, so the operator must ensure that override is absent for publication.
 
 ## Build the unsigned beta
 
-Install LibRaw and `pkg-config`, then start from a clean release commit. Set `RELEASE_VERSION`,
-`RELEASE_SUFFIX`, and `RELEASE_BUILD` to unused release identifiers, then run:
+Install LibRaw and `pkg-config`, then start from a clean release commit. Set `RELEASE_VERSION` and `RELEASE_BUILD` to unused identifiers. Set
+`RELEASE_SUFFIX` when the tag includes a suffix, then run:
 
 ```sh
 brew install libraw pkg-config
 RELEASE_MODE=unsigned-beta \
-RELEASE_LABEL="${RELEASE_SUFFIX:?set a prerelease suffix}" \
+RELEASE_LABEL="${RELEASE_SUFFIX:-}" \
 APP_VERSION="${RELEASE_VERSION:?set a release version}" \
 BUILD_NUMBER="${RELEASE_BUILD:?set a build number}" \
 native/package-release.sh
@@ -63,7 +63,7 @@ the app's Resources directory, and the app exposes the notices from its menu.
 
 `DIST_DIR` can isolate a rehearsal from other artifacts. Without explicit
 version/build overrides, local packaging uses the script defaults (currently
-0.3.0/build 4). Set the release label explicitly for a published beta; local
+0.4.0/build 6). Match the release label to the tag suffix when the tag has one. Local
 packages alone do not establish release acceptance.
 
 Test Launch Services rather than only the SwiftPM executable:

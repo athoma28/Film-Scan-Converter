@@ -244,8 +244,8 @@ struct AppModelTests {
     #expect(model.previewCacheSessionCount == 0)
   }
 
-  @Test("Explicit first-file film identity becomes a weak hint for ambiguous later files")
-  func firstFileFilmIdentityHintsLaterAutomaticClassification() async throws {
+  @Test("An explicit first-file Slide choice becomes a hint for ambiguous later files")
+  func firstFileSlideHintsLaterAutomaticClassification() async throws {
     let workDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("fsc-roll-hint-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
@@ -276,13 +276,15 @@ struct AppModelTests {
     let model = AppModel()
     model.importFiles([first, second])
     try await waitUntil { model.decodedImage != nil && model.selection == first }
-    model.setFilmType(.colourNegative)
     try await waitUntil { model.hasCachedPreview(for: second) }
+    model.setFilmBase(.slide)
+    #expect(FilmBase.resolved(from: model.parameters) == .slide)
+    #expect(!model.parameters.filmNegativeParams.enabled)
 
     model.selection = second
     model.loadSelection()
 
-    #expect(model.parameters.filmType == .colourNegative)
+    #expect(FilmBase.resolved(from: model.parameters) == .slide)
   }
 
   @Test("Export all assigns unique destinations to duplicate basenames")

@@ -9,6 +9,28 @@ import Testing
 @Suite("Auto Frame request ownership", .serialized)
 @MainActor
 struct AutoFrameAppTests {
+  @Test("Auto Frame applies and persists a detected perspective crop in one undo step")
+  func detectsPerspectiveCrop() async throws {
+    let fixture = try Fixture(source: FilmFrameDetectionTests.keystonedScan())
+    defer { fixture.remove() }
+    let model = try await loadedModel(fixture)
+    defer { model.closeAllScans() }
+    let before = model.parameters
+    let task = try #require(model.detectCrop())
+    await task.value
+
+    let crop = try #require(model.perspectiveCrop)
+    #expect(model.parameters.perspectiveCrop == crop)
+    #expect(model.cropRect == nil)
+    #expect(model.cropStatus == "Frame detected and perspective corrected.")
+    #expect(model.undoActionName == "Detect Frame")
+    model.undo()
+    #expect(model.parameters == before)
+    model.redo()
+    #expect(model.perspectiveCrop == crop)
+    try await assertSaved(model, fixture: fixture)
+  }
+
   @Test("A current frame result keeps newer point edits and remains undoable and persistent")
   func currentResult() async throws {
     let fixture = try Fixture()
@@ -369,7 +391,7 @@ struct AutoFrameAppTests {
     let preferences: UserDefaults
     let suiteName: String
 
-    init(raw: Bool = false) throws {
+    init(raw: Bool = false, source: UInt16Image? = nil) throws {
       directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("fsc-auto-frame-\(UUID().uuidString)", isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -377,7 +399,7 @@ struct AutoFrameAppTests {
       if raw {
         try Data().write(to: input)
       } else {
-        try FrameRawUpgradeGate.source(width: 96, height: 72)
+        try (source ?? FrameRawUpgradeGate.source(width: 96, height: 72))
           .write(to: input, format: .png, parameters: .init(format: .png))
       }
       store = PerFileSettingsStore(baseDirectory: directory.appendingPathComponent("settings"))
@@ -426,7 +448,7 @@ private final class FrameDetectionGate: @unchecked Sendable {
   }
 
   func detect(_ source: UInt16Image, _ dark: Int, _ light: Int, _ maxDimension: Int)
-    -> (threshold: UInt16Image, rect: RotatedRect, contourPoints: [SIMD2<Double>])?
+    -> (threshold: UInt16Image, rect: RotatedRect, perspective: PerspectiveCrop?)?
   {
     condition.lock()
     calls += 1
@@ -442,7 +464,7 @@ private final class FrameDetectionGate: @unchecked Sendable {
     held = false
     condition.unlock()
     guard let rect else { return nil }
-    return (threshold, rect, [])
+    return (threshold, rect, nil)
   }
 }
 

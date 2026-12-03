@@ -2,20 +2,16 @@
 
 ## Published Beta
 
-The latest release recorded in this repository is 0.3.0 Beta 1, including
-selective adjustment transfer, source-folder export defaults, saved dust repair,
-and open-roll restoration. Use the release's notes for the behavior of a downloaded binary.
-
-Download [Film Scan Converter 0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1),
-for Apple Silicon Macs running macOS 14 or later. Check the
-[releases page](https://github.com/athoma28/Film-Scan-Converter/releases) for
-newer downloads.
+Download [Film Scan Converter 0.4.0](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.4.0),
+an Apple Silicon technical prerelease for macOS 14 or later. See the
+[release notes](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.4.0)
+for changes since 0.3.0 Beta 1 and validation of the downloadable build.
 
 1. Download the ZIP and matching `.sha256` file from that release.
 2. From the download folder, verify the archive:
 
     ```sh
-    shasum -a 256 -c Film-Scan-Converter-0.3.0-beta.1-apple-silicon.zip.sha256
+    shasum -a 256 -c Film-Scan-Converter-0.4.0-apple-silicon.zip.sha256
     ```
 
 3. Unzip it and move **Film Scan Converter.app** to Applications.
@@ -25,7 +21,7 @@ newer downloads.
    Open Anyway** if that option is offered. Do not disable Gatekeeper globally.
 
 The archive includes licensing, notices, release notes, and its bundled-library
-manifest. Its [release page](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1)
+manifest. Its [release page](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.4.0)
 owns the binary-specific feature list and limitations.
 
 ## Current Source

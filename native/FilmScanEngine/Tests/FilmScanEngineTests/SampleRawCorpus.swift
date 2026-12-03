@@ -64,6 +64,7 @@ enum SampleRawCorpus {
     .deletingLastPathComponent()
     .deletingLastPathComponent()
     .deletingLastPathComponent()
+    .standardizedFileURL
 
   static let root = repositoryRoot.appending(path: "sample-raw", directoryHint: .isDirectory)
 
@@ -250,7 +251,8 @@ enum SampleRawCorpus {
     return enumerator.compactMap { item in
       guard let url = item as? URL else { return nil }
       let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
-      return values?.isRegularFile == true ? url : nil
+      // Match the app's imported URLs, including checkouts under /private/tmp.
+      return values?.isRegularFile == true ? url.standardizedFileURL : nil
     }
   }
 

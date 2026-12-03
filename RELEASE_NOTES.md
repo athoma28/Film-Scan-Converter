@@ -4,6 +4,97 @@ These notes describe versioned macOS artifacts. See
 [development status](docs/development/native-macos.md) for current source
 behavior, verification, and remaining limitations.
 
+## Film Scan Converter 0.4.0
+
+Version 0.4.0, build 6, runs on Apple Silicon Macs with macOS 14 or later.
+It is an ad-hoc-signed technical prerelease. Changes below cover the full
+range since [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/releases/tag/v0.3.0-beta.1).
+
+### Editing and export
+
+- **Copy All Edits** and **Paste All Edits** use Command-C and Command-V in
+  the scan workspace. They carry the look, film base and inversion,
+  calibration, crop and perspective geometry, orientation, and healing
+  strokes. Film-base measurements are recalculated for the destination.
+  Text fields retain their standard copy and paste shortcuts.
+- Selective Sync & Paste continues to transfer chosen adjustment groups.
+  Older clipboard snapshots still apply their tone and color adjustments.
+- The **Corrections** menu adds Film Base, Rotate Left, and Rotate Right.
+  Film Base gives direct access to the negative, Slide, and Original choices.
+- **File → Quick Export JPEG** (Option-Command-E) saves selected scans beside
+  their sources at 95% quality with their current image edits and no added
+  export border or padding.
+- The Export inspector keeps actions readable at narrow widths, shows when
+  cancellation is draining, and restores import availability after it finishes.
+  Export queue jobs retain their own destination and options, and result
+  reporting follows the input order.
+
+### Film detection and framing
+
+- Auto Frame looks for the exposed picture inside the holder, rebate, and
+  sprockets. It can rectify perspective when four reliable edges show skew.
+  Changing Dark or Light Threshold selects brightness-based detection.
+- Automatic film-base selection requires stronger evidence for Slide and
+  treats ambiguous color scans as C-41 unless a confirmed roll hint applies.
+  Slide remains selectable by hand.
+- In local checks, false Slide guesses dropped from seven to zero across 58
+  RAW scans of known negative stocks. Four of 34 converted JPEGs were
+  recognized as positive examples. Captures of actual reversal film still
+  need validation.
+- Auto Frame found the picture area on 14 of 16 reviewed RAW previews.
+  Two weak-edge scans used fallback detection and retained some sprockets.
+
+### Roll browsing and controls
+
+- Large rolls use two background thumbnail workers and reuse roll-order and
+  stack lookups as the selected scan changes. Fast navigation cancels
+  superseded cold RAW drafts, and retained full RAW previews reuse their
+  prepared interaction images.
+- Short keyboard and numeric edits keep a responsive preview before exact
+  refinement. Collapsed and inactive inspector sections defer work, and
+  changing clipping diagnostics refreshes fewer controls.
+- Looks, saved presets, older clipboard snapshots, and Reset Adjustments
+  survive first-load film-base initialization. Early orientation and threshold
+  changes also retain the automatic film-base choice.
+- Curve insertion and point dragging handle channel and scan changes more
+  reliably. Numeric entry uses the shared field behavior, and Reset All
+  records one undo step. Grading wheels align the displayed hue, marker
+  radius, and pointer input.
+- Narrow inspectors retain readable framing controls and named accessibility
+  actions. Preset thumbnails reuse prepared tiles after temporary hiding,
+  and brush-mask previews avoid extra image copies and resampling.
+
+### Rendering, decoding, and compatibility
+
+- Photographic Temperature and Tint taper as a display channel approaches
+  black, preserving detail under strong color casts in CPU exports and Metal
+  previews. The five recorded preferred looks matched fresh renders.
+- Basic legacy black-and-white previews now match the CPU export path for
+  migrated tone settings.
+- Standard-image decoding uses less memory and packs 8-bit samples directly
+  into the final image. Documented JPEG, preview, and TIFF-orientation checks
+  preserved their decoded pixels and dimensions.
+- The legacy RawPy-compatible path restores the historical half-size X-T5
+  output with LibRaw 0.22.2 and 0.22.3. Geometry operations avoid some
+  full-image copies, and low-ISO sharpening uses bounded row workers.
+- Native test tooling adds fast, UI, RAW, color, and full scopes with
+  change-aware GitHub CI. Regression additions cover real RAW browsing,
+  preview parity, native controls, export ordering, and saved edit recovery.
+  Project documentation explains the native app's origins and distinguishes
+  the maintained legacy Python workflows.
+
+### Verification and limitations
+
+Local release checks on Apple Silicon covered the 972-test native suite
+(946 passes and 26 skips), all four opt-in RAW workflows, all 4,692 CPU/Metal
+comparator cases, the five preferred-look renders, and legacy and RAW
+compatibility checks. The release page records CI and archive verification.
+This build has no Apple notarization, and installation on an independent
+Mac remains unverified. See [Installation](docs/installation.md) for the
+macOS opening steps.
+
+[Compare the changes since 0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/compare/v0.3.0-beta.1...v0.4.0)
+
 ## Film Scan Converter 0.3.0 Beta 1 — October 12, 2026 (PDT)
 
 Beta 1 packages version 0.3.0, build 4 of the native macOS application for
