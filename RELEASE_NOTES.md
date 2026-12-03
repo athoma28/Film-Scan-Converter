@@ -82,6 +82,9 @@ range since [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/relea
   preview parity, native controls, export ordering, and saved edit recovery.
   Project documentation explains the native app's origins and distinguishes
   the maintained legacy Python workflows.
+- Both hosted CI lanes now use macOS 15 with Xcode 16.2 and 16.4 following
+  the retirement of the GitHub-hosted macOS 14 image. macOS 14 remains the
+  app's minimum OS.
 
 ### Verification and limitations
 

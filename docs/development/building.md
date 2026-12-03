@@ -23,10 +23,11 @@ Launch Services, bundled dependencies, signing, or the distributed ZIP. Use the
 [release runbook](native-release.md) for packaged-app validation.
 
 The native CI workflow runs the C/C++ compatibility gate, selects relevant Swift
-regression scopes with coverage, and builds the app on macOS 14 and 15. The
+regression scopes with coverage, and builds the app with Xcode 16.2 and 16.4
+on macOS 15. The
 runner requires a passing completion summary and agreement with its selected
 inventory. Native field interaction runs once when the UI scope is selected.
-Its macOS 15 job also checks formatting
+Its Xcode 16.4 job also checks formatting
 and assembles/validates an unsigned beta. It does not supply private RAW inputs,
 run the standalone comparator, or enable the performance and representative-roll
 tests. The [test guide](https://github.com/athoma28/Film-Scan-Converter/blob/main/tests/README.md)

@@ -31,24 +31,24 @@ on:
 
 jobs:
   pixel-equivalence:
-    name: Native regression (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Native regression (${{ matrix.lane }}, macOS 15)
+    runs-on: macos-15
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - lane: xcode-16.2
             developer_dir: /Applications/Xcode_16.2.app/Contents/Developer
-          - os: macos-15
-            developer_dir: /Applications/Xcode.app/Contents/Developer
+          - lane: xcode-16.4
+            developer_dir: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Check native formatting
-        if: matrix.os == 'macos-15'
+        if: matrix.lane == 'xcode-16.4'
         run: >-
           swift format lint --strict --recursive
           native/FilmScanEngine/Package.swift
@@ -78,7 +78,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: native-test-results-${{ matrix.os }}
+          name: native-test-results-${{ matrix.lane }}
           path: /tmp/fsc-native-tests/
           if-no-files-found: warn
       - name: Report native code coverage
@@ -90,14 +90,14 @@ jobs:
       - name: Upload native code coverage
         uses: actions/upload-artifact@v7
         with:
-          name: native-code-coverage-${{ matrix.os }}
+          name: native-code-coverage-${{ matrix.lane }}
           path: native/FilmScanEngine/.build/**/codecov/*.profdata
           if-no-files-found: error
           include-hidden-files: true
       - name: Build native macOS app
         run: swift build --package-path native/FilmScanEngine --product FilmScanConverterMac
       - name: Assemble and validate unsigned beta artifact
-        if: matrix.os == 'macos-15'
+        if: matrix.lane == 'xcode-16.4'
         run: >-
           RELEASE_MODE=unsigned-beta RELEASE_LABEL=ci
           DIST_DIR=/tmp/film-scan-converter-dist

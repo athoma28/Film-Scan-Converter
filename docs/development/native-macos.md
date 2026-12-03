@@ -142,7 +142,8 @@ The standalone comparator now includes current Film Bases, all factory recipes
 across editable bases, public control endpoints, and combined grading. Explicit
 flat-density CPU routes are counted separately from GPU comparisons. This is
 synthetic coverage, not complete photographic or export acceptance.
-CI builds and tests the app on macOS 14 and 15. The macOS 15 lane also checks
+CI builds and tests the app with Xcode 16.2 and 16.4 on macOS 15. The Xcode
+16.4 lane also checks
 formatting and an unsigned beta archive. The comparator, opt-in roll and
 performance tests, and local RAW corpus are outside default CI.
 

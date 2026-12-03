@@ -105,8 +105,8 @@ skip when their local inputs are unavailable. Latest test counts and platform
 coverage are recorded in [development status](../docs/development/native-macos.md).
 
 The committed native CI workflow selects scopes from the PR base or previous push
-with code coverage on macOS 14 and 15, builds the app on both, checks Swift
-formatting and assembles an unsigned beta on macOS 15. A manual workflow run can
+with code coverage and builds the app with Xcode 16.2 and 16.4 on macOS 15.
+The Xcode 16.4 lane checks Swift formatting and assembles an unsigned beta. A manual workflow run can
 select `full`. Test infrastructure changes select all ordinary cohorts. CI uploads
 the selection and full logs, and checks the selector's own failure/coverage guards.
 CI does not contain the private RAW
