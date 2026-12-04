@@ -86,7 +86,9 @@ range since [0.3.0 Beta 1](https://github.com/athoma28/Film-Scan-Converter/relea
   the retirement of the GitHub-hosted macOS 14 image. macOS 14 remains the
   app's minimum OS. Explicit numeric types keep grading-wheel geometry
   compatible with both Swift toolchains. Instrumented tests use SwiftPM's
-  standard test invocation so it writes coverage reports.
+  standard test invocation so it writes coverage reports. The native curve
+  regression uses a graph-background click to set up marker selection and
+  waits for scan loading independently of preview rendering.
 
 ### Verification and limitations
 

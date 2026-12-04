@@ -159,7 +159,9 @@ struct CurvePointerInteractionTests {
     let midpoint = CGPoint(x: selectionDrawRect.midX, y: selectionDrawRect.midY)
     let selectedBrightness = try markerBrightness(
       in: hosting, at: midpoint, captureSuffix: "destination-\(destinationPointCount)-selected")
-    let firstEndpoint = CGPoint(x: selectionDrawRect.minX + 1, y: selectionDrawRect.maxY - 1)
+    // Click the graph inside the endpoint's input column and outside its hit
+    // target so setup doesn't depend on the marker's single/double-tap timing.
+    let firstEndpoint = CGPoint(x: selectionDrawRect.minX - 2, y: selectionDrawRect.maxY - 24)
     try await sendMouse(.leftMouseDown, at: firstEndpoint, hosting: hosting, window: window)
     try await settle(hosting, window: window)
     try await sendMouse(.leftMouseUp, at: firstEndpoint, hosting: hosting, window: window)
@@ -239,7 +241,18 @@ struct CurvePointerInteractionTests {
     try await waitUntil("second drag begins") { model.parameters.curveControlPoints != fivePoints }
     model.selection = second
     model.loadSelection()
-    try await waitUntil("second scan") { !model.isLoading && !model.isRendering }
+    // The new source must finish loading while the drag is held. Correction
+    // renders can be superseded by the destination edits and needn't finish
+    // before the stale events reach the replacement curve.
+    let loadDeadline = ContinuousClock.now.advanced(by: .seconds(30))
+    while model.isLoading {
+      try #require(ContinuousClock.now < loadDeadline, "Timed out loading the second scan")
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(
+      model.selection == second && model.previewSourceKind == .standardThumbnail,
+      "The destination scan must have a decoded preview source")
+    dispatchState.trace("second scan loaded rendering=\(model.isRendering)")
     model.setFilmBase(.slide)
     model.setCurveControlPoints(destinationPointCount == 5 ? fivePoints : [points[0], points[2]])
     let secondBefore = model.parameters
@@ -527,8 +540,9 @@ struct CurvePointerInteractionTests {
             inMode: .default, dequeue: true)
         else { break }
         application.sendEvent(event)
-        application.updateWindows()
       }
+      // SwiftUI can invalidate the window after dispatch has left the queue.
+      application.updateWindows()
     }
   }
 }
@@ -551,7 +565,8 @@ private final class CurvePointerDispatchState {
   func trace(_ message: String) {
     guard tracing else { return }
     // Write immediately so a stopped native loop cannot hide buffered evidence.
-    let line = "CURVE_POINTER_TRACE \(caseName) source=\(source()) \(message)\n"
+    let line =
+      "CURVE_POINTER_TRACE \(caseName) t=\(ProcessInfo.processInfo.systemUptime) source=\(source()) \(message)\n"
     FileHandle.standardError.write(Data(line.utf8))
   }
 }
