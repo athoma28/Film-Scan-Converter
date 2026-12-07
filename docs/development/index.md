@@ -72,6 +72,12 @@ The [performance index](../performance/index.md) maps earlier discovery reports
 to subsequent implementation, rejected candidates, and remaining experiments.
 Start there for the complete history; the links below support current contracts.
 
+- [December 6 X-Trans stage splitting](../performance/xtrans-stage-split-2026-12-06.md):
+  each camera-scan demosaic stage runs across a wavefront diagonal's tiles in
+  checked row bands, with stage digests identical to the serial oracle.
+- [December 6 correction bands](../performance/correction-bands-2026-12-06.md):
+  CPU corrections claim bounded row bands without per-stage waits, and proxy
+  resizing copies rows, with identical exports and preview pixels.
 - [October 2 performance implementation](../performance/implementation-2026-10-02.md):
   exact density lookup, two-pass dust closing, thumbnail workers, bounded DNG
   packing, stack reference reuse, and invalidated preview-stage checks.

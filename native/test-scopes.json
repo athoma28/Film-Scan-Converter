@@ -9,6 +9,7 @@
       "AppModelTests/rawPreviewUpgradesAutomaticallyToFullResolution",
       "AppModelTests/rawSidebarThumbnailsInvertEmbeddedJPEG",
       "CameraScanByteIdentityTests/fullResolutionCameraScanByteIdentity",
+      "CameraScanByteIdentityTests/onePassWavefrontMatchesSerialOracle",
       "CameraScanByteIdentityTests/parallelFujiUnpackMatchesSerialOracle",
       "CameraScanByteIdentityTests/wavefrontMatchesSerialOracle",
       "CameraScanByteIdentityTests/widerPreviewUnpackMatchesSerialOracle",

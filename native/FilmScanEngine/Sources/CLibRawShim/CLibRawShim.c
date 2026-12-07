@@ -12,6 +12,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 libraw_data_t *fsc_init_rawpy_compatibility_decoder(void);
 
 int fsc_decode_rawtherapee_direct(
@@ -352,6 +356,31 @@ void fsc_free_raw_direct(fsc_raw_direct *output) {
         free(cleanup);
     }
     memset(output, 0, sizeof(*output));
+}
+
+void fsc_copy_rgb16_swapping_red_blue(
+    const uint16_t *restrict source,
+    uint16_t *restrict destination,
+    size_t pixel_count
+) {
+#if defined(__ARM_NEON)
+    while (pixel_count >= 8) {
+        const uint16x8x3_t rgb = vld3q_u16(source);
+        const uint16x8x3_t bgr = {{rgb.val[2], rgb.val[1], rgb.val[0]}};
+        vst3q_u16(destination, bgr);
+        source += 24;
+        destination += 24;
+        pixel_count -= 8;
+    }
+#endif
+    while (pixel_count > 0) {
+        destination[0] = source[2];
+        destination[1] = source[1];
+        destination[2] = source[0];
+        source += 3;
+        destination += 3;
+        --pixel_count;
+    }
 }
 
 static int adjusted_full_dimensions(

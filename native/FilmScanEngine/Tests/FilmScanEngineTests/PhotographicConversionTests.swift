@@ -57,4 +57,57 @@ struct PhotographicConversionTests {
       }
     }
   }
+
+  @Test(
+    "Scheduled correction bands cover every row once in place",
+    arguments: [(20_011, 9, 3), (3, 50_021, 3), (1_031, 211, 1), (7_752, 23, 3)])
+  func scheduledBandsMatchWholeImage(width: Int, height: Int, channels: Int) {
+    // Pixel values encode their position, so a misplaced, repeated, or
+    // skipped band changes the output.
+    let pixels = (0..<(width * height * channels)).map {
+      UInt16(truncatingIfNeeded: $0 &* 40_503 &+ $0 >> 16)
+    }
+    let image = UInt16Image(width: width, height: height, channels: channels, pixels: pixels)
+    #expect(width * height > FilmProcessing.correctionBandPixelLimit)
+    let rows = BandRowCounter()
+    let mapped = FilmProcessing.mapCorrectionBands(image) { band in
+      // Record on the worker; Testing expectations are checked on the test task.
+      rows.add(
+        band.height,
+        valid: band.width == width && band.channels == channels
+          && band.width * band.height <= FilmProcessing.correctionBandPixelLimit)
+      return UInt16Image(
+        width: band.width, height: band.height, channels: band.channels,
+        pixels: band.pixels.map { $0 ^ 0x5A5A })
+    }
+    #expect(rows.total == height)
+    #expect(rows.invalidBands == 0)
+    #expect(mapped.width == width && mapped.height == height && mapped.channels == channels)
+    #expect(mapped.pixels == pixels.map { $0 ^ 0x5A5A })
+  }
+}
+
+private final class BandRowCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var rows = 0
+  private var invalid = 0
+
+  func add(_ count: Int, valid: Bool) {
+    lock.lock()
+    rows += count
+    if !valid { invalid += 1 }
+    lock.unlock()
+  }
+
+  var total: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return rows
+  }
+
+  var invalidBands: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return invalid
+  }
 }

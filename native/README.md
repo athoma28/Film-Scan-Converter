@@ -58,7 +58,12 @@ The package requires macOS 14 or later, Swift 6, and Homebrew LibRaw plus
 `pkg-config`. `CLibRawShim`
 provides the narrow C/C++ boundary used by Swift. Camera-scan X-Trans keeps
 LibRaw 0.21.4's integer arithmetic and overlapping-tile dependence, then runs
-independent `2*row+col` wavefront diagonals. Fuji compressed unpack runs
+independent `2*row+col` wavefront diagonals. Within a diagonal, each demosaic
+stage finishes for every tile before the next starts. A stage is split into
+32-row bands only where `XTransStageSplit.h` finds that no row reads another
+row's write from that stage; otherwise each tile is one job.
+`FSC_XTRANS_WORKERS=1` keeps LibRaw's tile-by-tile order as the serial oracle.
+Fuji compressed unpack runs
 independent strips concurrently through `fuji_decode_loop`. `LIBRAW_FORCE_OPENMP`
 stays off. No LibRaw-owned buffer or lifetime is exposed to the application.
 
@@ -78,6 +83,16 @@ path. High-ISO denoising is unchanged. The C/C++ compatibility gate includes
 an independent original-order sharpening oracle. See the
 [geometry and sharpening comparison](../docs/performance/geometry-iso-work-2026-10-14.md)
 for bounded timing, exact-output and memory evidence.
+
+CPU photographic, power-law and semantic display corrections process row bands
+above 131,072 pixels. At most eight workers claim bands in order. Each band holds
+an equal share of that pixel limit. Wider images use fewer workers to stay within
+the limit, with a minimum band of one row. Global measurements, such as negative medians
+and density analysis, are completed on the whole source before banding. Bands
+write only their own output rows. A band transform may contain only per-pixel
+operators; anything that reads neighbouring pixels or band statistics would make
+output depend on band size. See the
+[correction band comparison](../docs/performance/correction-bands-2026-12-06.md).
 
 Selection preparation, preview workers, and export queue execution use named
 helpers for their separate responsibilities. Preserve the existing actor boundaries,
@@ -337,7 +352,9 @@ verify five RawPy-compatible half-size RAF decodes and one full-resolution
 decode against recorded hashes. The camera-scan byte-identity fixture
 (`camera_scan_decode_reference.json`) separately pins the full-resolution
 `rawTherapeeCameraScan` decode of `fuji400-fresh/DSCF2833.RAF`, including
-wavefront X-Trans and parallel Fuji unpack oracles. The X-T5 regression trio
+three-pass and one-pass wavefront X-Trans and parallel Fuji unpack oracles.
+`native/test-raw-compatibility.sh` checks the band split for every phase of the
+X-Trans layout without the corpus. The X-T5 regression trio
 additionally guards camera-scan previews against leaked X-Trans mosaic pixels.
 Default corpus-dependent regressions are explicitly disabled unless all files
 they need are present. The opt-in `RepresentativeRollWorkflowTests` instead
@@ -382,6 +399,9 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
   Zoomed GPU gestures reuse this proxy for the background overview while the
   visible detail comes from the full source. Only the completed full-source
   refinement can enter the retained corrected-raster cache.
+  Correction samples continue through the settings mailbox during a gesture.
+  Each changed editing transaction writes its final diagnostic snapshot at
+  completion, including when an asynchronous edit splits a gesture.
 - Keep lookahead preview-only, LRU, and bounded by both file count and bytes.
   Selecting a cached 3200px lookahead preview skips the inspect decode and
   starts the selected-file full-sensor upgrade. Sidebar thumbnails and repeated
@@ -624,6 +644,10 @@ Swift CPU contract. Do not backport it to Python merely to create a fixture.
 - Schedule draft/detail/full RAW and export decoding through the shared priority
   queue. Propagate cancellation into safe native decoder boundaries. ImageIO
   calls remain synchronous.
+  Bounded RAW decode accumulates neighbouring CFA phases together while
+  preserving the rounded Bayer and X-Trans averages. Both RAW profiles copy
+  LibRaw's RGB16 pixels into the owned BGR buffer with a vectorized Apple
+  Silicon path and a scalar remainder and fallback.
   When an uncached RAW selection interrupts an unfinished initial load, wait
   45 ms before submitting its draft so further navigation can cancel the
   request before opening the file. Ordinary first loads and cached sessions

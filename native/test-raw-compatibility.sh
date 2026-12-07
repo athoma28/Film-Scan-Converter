@@ -20,6 +20,12 @@ libraw_include_dir="$(pkg-config --variable=includedir libraw_r)"
   "$script_dir/tests/XTransHomogeneityTests.cpp" -o "$test_dir/xtrans-homogeneity-test"
 "$test_dir/xtrans-homogeneity-test"
 
+# Row bands for three-pass X-Trans stages in every CFA phase, and the cross-row
+# reads that must keep a stage whole.
+"${CXX:-clang++}" -std=c++14 -O2 -Wall -Wextra -Werror \
+  "$script_dir/tests/XTransStageSplitTests.cpp" -o "$test_dir/xtrans-stage-split-test"
+"$test_dir/xtrans-stage-split-test"
+
 # Exact low-ISO sharpening across row bands, with unchanged borders/canaries.
 "${CXX:-clang++}" -std=c++14 -O3 -Wall -Wextra -Werror \
   "$script_dir/tests/IsoSharpenTests.cpp" -o "$test_dir/iso-sharpen-test"

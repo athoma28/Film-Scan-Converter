@@ -27,11 +27,12 @@ extension FilmProcessing {
     }
     let isBW = parameters.filmType == .blackAndWhiteNegative
     let negative = isBW || parameters.filmType == .colourNegative
-    var inversion = parameters.filmNegativeParams
-    if inversion.enabled, inversion.measuredMedians == nil {
-      inversion.measuredMedians = FilmNegativeProcessing.computeMedians(
+    var measuredInversion = parameters.filmNegativeParams
+    if measuredInversion.enabled, measuredInversion.measuredMedians == nil {
+      measuredInversion.measuredMedians = FilmNegativeProcessing.computeMedians(
         image: image.resizedToFit(maxDimension: 256))
     }
+    let inversion = measuredInversion
     let density: DensityPrintAnalysis? =
       negative && !isBW && inversion.enabled
         && inversion.rendering == .densityPrint

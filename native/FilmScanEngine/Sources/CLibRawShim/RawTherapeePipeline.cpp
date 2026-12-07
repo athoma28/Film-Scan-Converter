@@ -6,6 +6,7 @@
 #include "CLibRawShim.h"
 #include "RawDecodeCompatibility.h"
 #include "XTransHomogeneity.h"
+#include "XTransStageSplit.h"
 #include "IsoSharpen.h"
 
 #include <libraw/libraw.h>
@@ -21,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // CommonCrypto is part of the OS, so stage hashing adds no packaged
@@ -203,7 +205,8 @@ private:
         // recommends for final-quality X-Trans output. Preserve the upstream
         // pixel arithmetic and overlapping-tile dependence, including the
         // 16-pixel halo that can read the above-right neighbor, then run
-        // independent 2*row+col wavefront diagonals concurrently.
+        // independent 2*row+col wavefront diagonals concurrently, splitting
+        // each tile's stages so short diagonals still fill the workers.
         const auto start = std::chrono::steady_clock::now();
         if (!rawPyCompatibility && (imgdata.sizes.width < LIBRAW_AHD_TILE
             || imgdata.sizes.height < LIBRAW_AHD_TILE))
@@ -372,102 +375,74 @@ private:
         std::free(buffers);
     }
 
-    template <typename TileFunction>
-    void parallelXTransWavefront(
-        const std::vector<int> &tops,
-        const std::vector<int> &lefts,
-        char **buffers,
-        int bufferCount,
-        TileFunction processTile
-    ) {
-        const int rowTiles = static_cast<int>(tops.size());
-        const int colTiles = static_cast<int>(lefts.size());
-        if (rowTiles <= 0 || colTiles <= 0 || bufferCount <= 0 || !buffers) {
+    // Rows per band when an X-Trans demosaic stage splits a tile by rows.
+    static constexpr int xtransBandRows = 32;
+    static_assert(LIBRAW_AHD_TILE % xtransBandRows == 0, "bands must cover a tile");
+
+    // Runs job(index, worker) once for each index below count, then returns.
+    // A worker is one dispatch_apply iteration and runs its jobs in turn, so
+    // scratch indexed by worker is never shared.
+    template <typename Job>
+    static void runXTransJobs(int count, int workerLimit, Job &job) {
+        const int workerCount = std::min(workerLimit, count);
+        if (workerCount <= 1) {
+            for (int index = 0; index < count; ++index) { job(index, 0); }
             return;
         }
-
-        const auto runTile = [&](int row, int col, int bufferIndex) {
-            processTile(tops[static_cast<size_t>(row)], lefts[static_cast<size_t>(col)],
-                buffers[bufferIndex]);
-        };
-
-        if (xtransWorkerCount <= 1 || bufferCount <= 1) {
-            for (int row = 0; row < rowTiles; ++row) {
-                for (int col = 0; col < colTiles; ++col) {
-                    if (isCancelled()) return;
-                    runTile(row, col, 0);
+        struct Context {
+            Job *job;
+            int count;
+            std::atomic<int> next{0};
+        } context;
+        context.job = &job;
+        context.count = count;
+        dispatch_apply_f(
+            static_cast<size_t>(workerCount),
+            dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+            &context,
+            [](void *rawContext, size_t worker) {
+                auto *context = static_cast<Context *>(rawContext);
+                for (int index = context->next.fetch_add(1, std::memory_order_relaxed);
+                     index < context->count;
+                     index = context->next.fetch_add(1, std::memory_order_relaxed)) {
+                    (*context->job)(index, static_cast<int>(worker));
                 }
-            }
-            return;
-        }
+            });
+    }
 
-        std::vector<int> diagRows;
-        std::vector<int> diagCols;
-        diagRows.reserve(static_cast<size_t>(std::min(rowTiles, colTiles)));
-        diagCols.reserve(diagRows.capacity());
-        // Overlapping 512-pixel tiles step by 496, so each tile's 16-pixel halo
-        // can read the above-right neighbor's final write. A (row+col) diagonal
-        // would run those two together. 2*row+col keeps left, above, above-left,
-        // and above-right on earlier diagonals while still exposing independent
-        // tiles to the worker pool.
+    // Overlapping 512-pixel tiles step by 496, so each tile's 16-pixel halo
+    // can read the above-right neighbor's final write. A (row+col) diagonal
+    // would run those two together. 2*row+col keeps left, above, above-left,
+    // and above-right on earlier diagonals. Each diagonal's tiles go to
+    // runGroup in row order, at most groupLimit at a time.
+    template <typename Group>
+    void stagedXTransWavefront(int rowTiles, int colTiles, int groupLimit, Group &runGroup) {
+        std::vector<std::pair<int, int>> group;
+        group.reserve(static_cast<size_t>(groupLimit));
         const int lastDiag = 2 * (rowTiles - 1) + (colTiles - 1);
         for (int diag = 0; diag <= lastDiag; ++diag) {
-            if (isCancelled()) return;
-            diagRows.clear();
-            diagCols.clear();
             for (int row = 0; row < rowTiles; ++row) {
                 const int col = diag - 2 * row;
-                if (col >= 0 && col < colTiles) {
-                    diagRows.push_back(row);
-                    diagCols.push_back(col);
+                if (col < 0 || col >= colTiles) { continue; }
+                group.emplace_back(row, col);
+                if (static_cast<int>(group.size()) == groupLimit) {
+                    if (isCancelled()) { return; }
+                    runGroup(group);
+                    group.clear();
                 }
             }
-            const int tileCount = static_cast<int>(diagRows.size());
-            const int workerCount = std::min(
-                std::min(xtransWorkerCount, bufferCount), tileCount);
-            if (workerCount <= 1) {
-                for (int tile = 0; tile < tileCount; ++tile) {
-                    runTile(diagRows[static_cast<size_t>(tile)],
-                        diagCols[static_cast<size_t>(tile)], 0);
-                }
-                continue;
+            if (!group.empty()) {
+                if (isCancelled()) { return; }
+                runGroup(group);
+                group.clear();
             }
-            struct Context {
-                const std::vector<int> *diagRows;
-                const std::vector<int> *diagCols;
-                int workerCount;
-                int tileCount;
-                char **buffers;
-                TileFunction *processTile;
-                const std::vector<int> *tops;
-                const std::vector<int> *lefts;
-            } context = {
-                &diagRows, &diagCols, workerCount, tileCount, buffers,
-                &processTile, &tops, &lefts
-            };
-            dispatch_apply_f(
-                static_cast<size_t>(workerCount),
-                dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-                &context,
-                [](void *rawContext, size_t workerIndex) {
-                    auto *context = static_cast<Context *>(rawContext);
-                    for (int tile = static_cast<int>(workerIndex);
-                         tile < context->tileCount;
-                         tile += context->workerCount) {
-                        const int row = (*context->diagRows)[static_cast<size_t>(tile)];
-                        const int col = (*context->diagCols)[static_cast<size_t>(tile)];
-                        (*context->processTile)(
-                            (*context->tops)[static_cast<size_t>(row)],
-                            (*context->lefts)[static_cast<size_t>(col)],
-                            context->buffers[workerIndex]);
-                    }
-                });
         }
     }
 
     // The included implementation preserves LibRaw 0.21.4's arithmetic and the
     // overlapping-tile dependence chain. Independent wavefront diagonals use
-    // the bounded helper above; work inside a tile stays serial.
+    // the bounded helpers above, stage by stage, with work inside a tile split
+    // only where no job reads another job's writes.
     void deterministicParallelXTransInterpolate(int passes) {
         xtransWorkerCount = rawPyCompatibility ? 1 : configuredXTransWorkerCount();
         usedDeterministicParallelXTrans = xtransWorkerCount > 1;
@@ -763,6 +738,45 @@ bool isValidRGB16Bitmap(const libraw_processed_image_t *image) {
         && image->data_size == rgb16PixelBytes(image);
 }
 
+// Accumulate adjacent CFA phases together so each source strip is read in
+// order. The compile-time period gives the compiler a fixed group of lanes.
+template <int Period>
+bool binMosaicRows(
+    FSCRawDecoder &raw, const ushort *source, unsigned sourcePitch,
+    int outTilesX, int outTilesY, int factor, ushort *destination
+) {
+    const int destinationPitch = outTilesX * Period;
+    const uint32_t samples = static_cast<uint32_t>(factor) * static_cast<uint32_t>(factor);
+    const uint32_t rounding = samples / 2;
+
+    for (int ty = 0; ty < outTilesY; ++ty) {
+        if (raw.isCancelled()) return false;
+        for (int tx = 0; tx < outTilesX; ++tx) {
+            const auto *sourceTile = source
+                + static_cast<size_t>(ty * factor * Period) * sourcePitch + tx * factor * Period;
+            auto *destinationTile = destination
+                + static_cast<size_t>(ty * Period) * destinationPitch + tx * Period;
+            for (int py = 0; py < Period; ++py) {
+                uint32_t sums[Period] = {};
+                for (int fy = 0; fy < factor; ++fy) {
+                    const auto *row = sourceTile
+                        + static_cast<size_t>(fy * Period + py) * sourcePitch;
+                    for (int fx = 0; fx < factor; ++fx) {
+                        for (int px = 0; px < Period; ++px) {
+                            sums[px] += row[fx * Period + px];
+                        }
+                    }
+                }
+                auto *row = destinationTile + static_cast<size_t>(py) * destinationPitch;
+                for (int px = 0; px < Period; ++px) {
+                    row[px] = static_cast<ushort>((sums[px] + rounding) / samples);
+                }
+            }
+        }
+    }
+    return true;
+}
+
 // Bin the visible mosaic by an integer number of CFA periods so interpolation
 // can run at the preview bound. Same-CFA photosites are averaged; the 6x6
 // X-Trans or 2x2 Bayer pattern is preserved. Full-resolution export never
@@ -798,29 +812,11 @@ bool shrinkMosaicToBound(FSCRawDecoder &raw, int maxDimension) {
     const int left = sizes.left_margin;
     const int top = sizes.top_margin;
     std::vector<ushort> shrunk(static_cast<size_t>(outW) * static_cast<size_t>(outH));
-    const uint32_t samples = static_cast<uint32_t>(factor) * static_cast<uint32_t>(factor);
-    const uint32_t rounding = samples / 2;
-
-    for (int ty = 0; ty < outTilesY; ++ty) {
-        if (raw.isCancelled()) return false;
-        for (int tx = 0; tx < outTilesX; ++tx) {
-            for (int py = 0; py < period; ++py) {
-                for (int px = 0; px < period; ++px) {
-                    uint32_t sum = 0;
-                    for (int fy = 0; fy < factor; ++fy) {
-                        for (int fx = 0; fx < factor; ++fx) {
-                            const int iy = top + (ty * factor + fy) * period + py;
-                            const int ix = left + (tx * factor + fx) * period + px;
-                            sum += rawImage[static_cast<size_t>(iy) * srcPitch + static_cast<size_t>(ix)];
-                        }
-                    }
-                    shrunk[(static_cast<size_t>(ty * period + py) * outW)
-                        + static_cast<size_t>(tx * period + px)] =
-                        static_cast<ushort>((sum + rounding) / samples);
-                }
-            }
-        }
-    }
+    const auto *visible = rawImage + static_cast<size_t>(top) * srcPitch + left;
+    const bool completed = isXTrans
+        ? binMosaicRows<6>(raw, visible, srcPitch, outTilesX, outTilesY, factor, shrunk.data())
+        : binMosaicRows<2>(raw, visible, srcPitch, outTilesX, outTilesY, factor, shrunk.data());
+    if (!completed) { return false; }
 
     std::memcpy(rawImage, shrunk.data(), shrunk.size() * sizeof(ushort));
     sizes.raw_width = static_cast<ushort>(outW);

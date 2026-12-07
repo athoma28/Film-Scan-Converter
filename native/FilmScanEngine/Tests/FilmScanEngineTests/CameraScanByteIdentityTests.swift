@@ -214,6 +214,43 @@ struct CameraScanByteIdentityTests {
   }
 
   @Test(
+    "One-pass X-Trans decode matches the serial one-worker oracle",
+    .enabled(
+      if: cameraScanRawAvailable,
+      "referenced sample-raw corpus unavailable; one-pass wavefront identity test skipped")
+  )
+  func onePassWavefrontMatchesSerialOracle() throws {
+    let rawURL = try #require(SampleRawCorpus.uniqueURL(named: expectedCameraScanFile))
+
+    xtransWorkerOverrideLock.lock()
+    defer {
+      unsetenv("FSC_XTRANS_WORKERS")
+      xtransWorkerOverrideLock.unlock()
+    }
+
+    // Without full resolution, the camera-scan profile demosaics the whole
+    // mosaic in one pass (four directions) before halving it.
+    setenv("FSC_XTRANS_WORKERS", "1", 1)
+    let serial = try RawImageDecoder.decode(
+      rawURL, profile: .rawTherapeeCameraScan, collectDiagnostics: true)
+    unsetenv("FSC_XTRANS_WORKERS")
+    let wavefront = try RawImageDecoder.decode(
+      rawURL, profile: .rawTherapeeCameraScan, collectDiagnostics: true)
+
+    let serialDiagnostics = try #require(serial.diagnostics)
+    let wavefrontDiagnostics = try #require(wavefront.diagnostics)
+    #expect(serial.demosaicWorkerCount == 1)
+    #expect(wavefront.demosaicWorkerCount > 1)
+    #expect(!serial.processing.contains(.xTransThreePass))
+    #expect(!wavefront.processing.contains(.xTransThreePass))
+    #expect(wavefront.processing.contains(.deterministicParallelXTrans))
+    #expect(!serial.processing.contains(.deterministicParallelXTrans))
+    #expect(serialDiagnostics.demosaicedSHA256 == wavefrontDiagnostics.demosaicedSHA256)
+    #expect(serialDiagnostics.swiftImageSHA256 == wavefrontDiagnostics.swiftImageSHA256)
+    #expect(wavefront.image == serial.image)
+  }
+
+  @Test(
     "Preview unpack beyond eight workers preserves the serial mosaic and pixels",
     .enabled(
       if: cameraScanRawAvailable,

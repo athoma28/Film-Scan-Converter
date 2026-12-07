@@ -132,12 +132,7 @@ public struct UInt16Image: Equatable, Sendable {
     let scale = Double(maxDimension) / Double(largestDimension)
     let outputWidth = max(1, Int((Double(width) * scale).rounded()))
     let outputHeight = max(1, Int((Double(height) * scale).rounded()))
-    return remapped(width: outputWidth, height: outputHeight) { x, y in
-      (
-        min(width - 1, x * width / outputWidth),
-        min(height - 1, y * height / outputHeight)
-      )
-    }
+    return nearestNeighbourResized(width: outputWidth, height: outputHeight)
   }
 
   public func resized(width outputWidth: Int, height outputHeight: Int) -> UInt16Image {
@@ -145,12 +140,54 @@ public struct UInt16Image: Equatable, Sendable {
     guard outputWidth != width || outputHeight != height else {
       return self
     }
-    return remapped(width: outputWidth, height: outputHeight) { x, y in
-      (
-        min(width - 1, x * width / outputWidth),
-        min(height - 1, y * height / outputHeight)
-      )
+    return nearestNeighbourResized(width: outputWidth, height: outputHeight)
+  }
+
+  /// Nearest-neighbour sampling at `min(size - 1, index * size / outputSize)`.
+  /// A source column depends only on the output column, so the offsets are
+  /// computed once and every output row copies from a single source row.
+  private func nearestNeighbourResized(width outputWidth: Int, height outputHeight: Int)
+    -> UInt16Image
+  {
+    let channels = self.channels
+    let sourceWidth = width
+    let sourceHeight = height
+    let columnOffsets = (0..<outputWidth).map {
+      min(sourceWidth - 1, $0 * sourceWidth / outputWidth) * channels
     }
+    let count = outputWidth * outputHeight * channels
+    let output = [UInt16](unsafeUninitializedCapacity: count) { result, initialized in
+      pixels.withUnsafeBufferPointer { source in
+        guard let sourceAddress = source.baseAddress, let resultAddress = result.baseAddress
+        else {
+          initialized = 0
+          return
+        }
+        var destination = resultAddress
+        for y in 0..<outputHeight {
+          let sourceRow =
+            sourceAddress + min(sourceHeight - 1, y * sourceHeight / outputHeight) * sourceWidth
+            * channels
+          if channels == 3 {
+            for offset in columnOffsets {
+              destination[0] = sourceRow[offset]
+              destination[1] = sourceRow[offset + 1]
+              destination[2] = sourceRow[offset + 2]
+              destination += 3
+            }
+          } else {
+            for offset in columnOffsets {
+              for channel in 0..<channels {
+                destination[channel] = sourceRow[offset + channel]
+              }
+              destination += channels
+            }
+          }
+        }
+        initialized = count
+      }
+    }
+    return UInt16Image(width: outputWidth, height: outputHeight, channels: channels, pixels: output)
   }
 
   private func remapped(

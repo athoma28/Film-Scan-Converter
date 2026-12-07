@@ -311,6 +311,7 @@ final class AppModel {
     let key: String
     let actionName: String
     let before: EditingSnapshot
+    var hasPendingLogSnapshot = false
   }
 
   private var settingsByPath: [String: ProcessingParameters] = [:]
@@ -3932,6 +3933,10 @@ final class AppModel {
     guard let transaction = editTransaction else { return }
     previewInteractionTrace?.record(.gestureEnded)
     editTransaction = nil
+    if transaction.hasPendingLogSnapshot, let saved = settingsByPath[transaction.key] {
+      EditLog.parametersSaved(
+        path: URL(fileURLWithPath: transaction.key).lastPathComponent, parameters: saved)
+    }
     recordEdit(
       for: transaction.key,
       actionName: transaction.actionName,
@@ -4165,7 +4170,13 @@ final class AppModel {
     let key = settingsKey(selection)
     settingsByPath[key] = parameters
     persistSettings(for: key)
-    EditLog.parametersSaved(path: selection.lastPathComponent, parameters: parameters)
+    if editTransaction?.key == key {
+      // Keep sending every correction to persistence. Encoding the diagnostic
+      // snapshot can wait for the final value of the gesture.
+      editTransaction?.hasPendingLogSnapshot = true
+    } else {
+      EditLog.parametersSaved(path: selection.lastPathComponent, parameters: parameters)
+    }
   }
 
   private func persistSettings(for key: String) {

@@ -1,6 +1,25 @@
 import Dispatch
 import Foundation
 
+/// Hands out each correction band index exactly once, in increasing order.
+final class CorrectionBandCursor: @unchecked Sendable {
+  private let lock = NSLock()
+  private let count: Int
+  private var next = 0
+
+  init(count: Int) {
+    self.count = count
+  }
+
+  func claim() -> Int? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard next < count else { return nil }
+    next += 1
+    return next - 1
+  }
+}
+
 public enum FilmProcessing {
   static let correctionParallelPixelThreshold = 100_000
 
@@ -748,34 +767,67 @@ public enum FilmProcessing {
 
   static let correctionBandPixelLimit = 131_072
 
+  /// Applies a point operation over bounded row bands. Up to eight workers
+  /// claim bands in order and each band is written to its own output rows, so
+  /// scheduling cannot change a pixel. Each band holds 1/workers of the
+  /// historical band limit. Wide images use fewer workers to keep active bands
+  /// within that limit, with a minimum of one row. Workers run a
+  /// band through every stage without waiting at a per-stage barrier, and a
+  /// slower core claims fewer bands instead of delaying an equal fixed share.
   static func mapCorrectionBands(
-    _ image: UInt16Image, transform: (UInt16Image) -> UInt16Image
+    _ image: UInt16Image, transform: @Sendable (UInt16Image) -> UInt16Image
   ) -> UInt16Image {
     guard image.width * image.height > correctionBandPixelLimit else { return transform(image) }
-    let rows = max(1, correctionBandPixelLimit / image.width)
-    let componentsPerRow = image.width * image.channels
-    var output = [UInt16](repeating: 0, count: image.pixels.count)
-    for firstRow in stride(from: 0, to: image.height, by: rows) {
-      let height = min(rows, image.height - firstRow)
-      let range = (firstRow * componentsPerRow)..<((firstRow + height) * componentsPerRow)
-      let band = UInt16Image(
-        width: image.width, height: height, channels: image.channels,
-        pixels: Array(image.pixels[range]))
-      let result = transform(band)
-      output.replaceSubrange(range, with: result.pixels)
+    let workerCount = max(
+      1,
+      min(8, ProcessInfo.processInfo.activeProcessorCount, correctionBandPixelLimit / image.width))
+    let rows = max(1, correctionBandPixelLimit / workerCount / image.width)
+    let bandCount = (image.height + rows - 1) / rows
+    let width = image.width
+    let height = image.height
+    let channels = image.channels
+    let componentsPerRow = width * channels
+    let source = image.pixels
+    let cursor = CorrectionBandCursor(count: bandCount)
+    let output = [UInt16](unsafeUninitializedCapacity: source.count) { buffer, initialized in
+      guard let baseAddress = buffer.baseAddress else {
+        initialized = 0
+        return
+      }
+      let destination = SendableMutableBuffer(baseAddress)
+      DispatchQueue.concurrentPerform(iterations: min(workerCount, bandCount)) { _ in
+        while let band = cursor.claim() {
+          let firstRow = band * rows
+          let bandHeight = min(rows, height - firstRow)
+          let range = (firstRow * componentsPerRow)..<((firstRow + bandHeight) * componentsPerRow)
+          let result = transform(
+            UInt16Image(
+              width: width, height: bandHeight, channels: channels,
+              pixels: Array(source[range])))
+          precondition(
+            result.pixels.count == range.count,
+            "Correction bands must preserve dimensions and channel count")
+          result.pixels.withUnsafeBufferPointer { pixels in
+            guard let pixelAddress = pixels.baseAddress else { return }
+            destination.baseAddress.advanced(by: range.lowerBound)
+              .initialize(from: pixelAddress, count: range.count)
+          }
+        }
+      }
+      initialized = source.count
     }
-    return UInt16Image(
-      width: image.width, height: image.height, channels: image.channels, pixels: output)
+    return UInt16Image(width: width, height: height, channels: channels, pixels: output)
   }
 
   private static func adjustedPowerLaw(
     image: UInt16Image, parameters: ProcessingParameters, applyColor: Bool
   ) -> UInt16Image {
-    var inversion = parameters.filmNegativeParams
-    if inversion.enabled && inversion.measuredMedians == nil {
-      inversion.measuredMedians = FilmNegativeProcessing.computeMedians(
+    var measuredInversion = parameters.filmNegativeParams
+    if measuredInversion.enabled && measuredInversion.measuredMedians == nil {
+      measuredInversion.measuredMedians = FilmNegativeProcessing.computeMedians(
         image: image, borderPercent: 20)
     }
+    let inversion = measuredInversion
     return mapCorrectionBands(image) { band in
       var linear = FilmNegativeProcessing.powerLawRenderReadyLinear(image: band, params: inversion)
       if applyColor && !parameters.filmDyeMixing.isNeutral {

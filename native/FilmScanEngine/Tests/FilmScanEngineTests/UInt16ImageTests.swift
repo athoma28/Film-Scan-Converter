@@ -105,6 +105,38 @@ struct UInt16ImageTests {
       resized == UInt16Image(width: 2, height: 4, channels: channels, pixels: expectedPixels))
   }
 
+  @Test(
+    "Row-copy resize matches per-pixel nearest-neighbour sampling",
+    arguments: [
+      (997, 613, 3, 256, 157), (613, 997, 1, 41, 67), (31, 17, 3, 64, 33), (9, 7, 2, 4, 11),
+      (5, 3, 4, 3, 1), (7_752, 5, 3, 2_048, 2),
+    ])
+  func rowCopyResize(
+    sourceWidth: Int, sourceHeight: Int, channels: Int, outputWidth: Int, outputHeight: Int
+  ) {
+    let pixels = (0..<(sourceWidth * sourceHeight * channels)).map {
+      UInt16(truncatingIfNeeded: $0 &* 2_654_435_761 >> 7)
+    }
+    let image = UInt16Image(
+      width: sourceWidth, height: sourceHeight, channels: channels, pixels: pixels)
+    var expected: [UInt16] = []
+    for y in 0..<outputHeight {
+      for x in 0..<outputWidth {
+        let sourceX = min(sourceWidth - 1, x * sourceWidth / outputWidth)
+        let sourceY = min(sourceHeight - 1, y * sourceHeight / outputHeight)
+        let start = (sourceY * sourceWidth + sourceX) * channels
+        expected.append(contentsOf: pixels[start..<(start + channels)])
+      }
+    }
+
+    #expect(
+      image.resized(width: outputWidth, height: outputHeight)
+        == UInt16Image(
+          width: outputWidth, height: outputHeight, channels: channels, pixels: expected))
+    let fitted = image.resizedToFit(maxDimension: max(1, max(sourceWidth, sourceHeight) / 3))
+    #expect(fitted == image.resized(width: fitted.width, height: fitted.height))
+  }
+
   @Test("Simple invert complements every channel")
   func invertedComplementsChannels() {
     let image = UInt16Image(

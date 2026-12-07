@@ -113,6 +113,11 @@ int fsc_decode_raw_cancellable(
 
 void fsc_free_raw_direct(fsc_raw_direct *output);
 
+// Copy interleaved RGB16 triplets into a separate buffer with red and blue
+// exchanged. Each buffer must hold three components per pixel.
+void fsc_copy_rgb16_swapping_red_blue(
+    const uint16_t *source, uint16_t *destination, size_t pixel_count);
+
 typedef struct {
     uint32_t width;
     uint32_t height;

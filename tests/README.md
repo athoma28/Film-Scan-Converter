@@ -90,7 +90,10 @@ bash native/test-raw-compatibility.sh
 The C/C++ compatibility checks require LibRaw headers and `pkg-config`, and run
 without RAW files. They guard the X-T5 adapter's geometry/color boundaries and
 compare directional X-Trans homogeneity against independent original-order loops
-at `-O3`, including special floating-point values, partial tiles, and canaries;
+at `-O3`, including special floating-point values, partial tiles, and canaries.
+`XTransStageSplitTests.cpp` covers all 36 CFA phases and tests that cross-row
+dependencies keep a stage whole. The RAW cohort also checks exact one-pass
+camera-scan pixels against the serial oracle.
 `IsoSharpenTests.cpp` also compares serial and banded low-ISO sharpening with the
 original double-arithmetic loop, including uneven row bands, untouched borders,
 tiny images, and guarded buffer boundaries. The Swift camera-scan and RawPy

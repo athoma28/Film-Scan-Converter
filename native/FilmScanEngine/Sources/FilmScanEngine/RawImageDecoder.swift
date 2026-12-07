@@ -237,7 +237,7 @@ public enum RawImageDecoder {
 
     let pixelCount = Int(output.pixel_count)
     let copyStart = ContinuousClock.now
-    let pixels = copiedRGBPixels(from: sourcePixels, componentCount: pixelCount)
+    let pixels = copiedBGRPixels(from: sourcePixels, componentCount: pixelCount)
     let copySeconds = rawDecodeSeconds(copyStart.duration(to: .now))
     let colorDescription = withUnsafePointer(to: output.color_description) {
       $0.withMemoryRebound(to: CChar.self, capacity: 5) {
@@ -325,16 +325,11 @@ public enum RawImageDecoder {
     }
   }
 
-  private static func copiedRGBPixels(
+  private static func copiedBGRPixels(
     from sourcePixels: UnsafePointer<UInt16>, componentCount: Int
   ) -> [UInt16] {
     [UInt16](unsafeUninitializedCapacity: componentCount) { buffer, initializedCount in
-      let bgr = UnsafeBufferPointer(start: sourcePixels, count: componentCount)
-      for i in stride(from: 0, to: componentCount, by: 3) {
-        buffer[i] = bgr[i + 2]
-        buffer[i + 1] = bgr[i + 1]
-        buffer[i + 2] = bgr[i]
-      }
+      fsc_copy_rgb16_swapping_red_blue(sourcePixels, buffer.baseAddress, componentCount / 3)
       initializedCount = componentCount
     }
   }

@@ -60,7 +60,9 @@ provenance, rather than describing the current preset menu.
 - Swift owns 16-bit BGR buffers returned through the narrow LibRaw C/C++ bridge.
   The CPU pipeline is the deterministic export/reference authority.
 - Camera-scan export uses the frozen LibRaw 0.21.4 integer three-pass X-Trans
-  oracle. Independent X-Trans wavefront diagonals use at most eight workers.
+  oracle. Independent X-Trans wavefront diagonals use at most eight workers,
+  which run each demosaic stage across the diagonal's tiles in checked row
+  bands, derivative directions or whole tiles.
   Fuji compressed strips use up to 16 workers when a decode runs alone and at
   most eight while another camera-scan decode is active. `LIBRAW_FORCE_OPENMP`
   stays off because its overlapping
@@ -153,6 +155,106 @@ version-4 photographic Metal failure does not negate the later September 25 and
 October 2 six-photo passes. Those later passes still do not cover repaired RAW
 exports or independent repeated captures. Use the [performance index](../performance/index.md)
 and [research index](../research/index.md) to find reports by question.
+
+### December 7, 2026 — Performance integration
+
+The performance-only checkout based on `e70b874` ran on an Apple M4 Pro with
+macOS 15.7.9, Swift 6.1.2 and LibRaw 0.22.3. Review limited the correction
+worker count for wide rows and initialized the X-Trans job counter directly
+under C++14.
+
+The serialized release full scope ran 967 tests with 945 passes, 21 opt-in
+benchmark skips and one AppKit window-focus failure. The photographic tone and
+white-balance exports, repaired RAW export, representative roll, and two-loop
+sustained navigation all passed with their opt-in switches enabled. An isolated
+curve retry reproduced the focus interruption. Both the field and curve checks
+passed on the same build when run together in their documented order.
+
+The C and C++ RAW checks, exact CFA and RGB16 copy oracles, test-runner checks,
+Swift formatting and documentation links passed. The standalone comparator
+passed 4,224 GPU comparisons within 2/255 and verified 468 explicit CPU routes.
+All five frozen preferred looks reproduced their settings and PNG hashes.
+
+A single-scan check against `e70b874` alternated release exports of Fuji
+DSCF2833 as C-41 JPEGs, six samples per arm. The median sum of export stages fell
+from 5.12 s to 4.23 s (17.3%). All 12 JPEGs shared one SHA-256, and peak physical
+footprint was about 671 MiB in both arms. The timing covers this scan and Mac.
+Full logs and reports are under `dist/performance-review-2026-12-07/`.
+
+### December 6, 2026 — X-Trans demosaic stage splitting
+
+The camera-scan X-Trans demosaic still finishes its dependent tile
+diagonals in order. Within a diagonal, each demosaic stage now runs for every
+tile before the next starts. Up to eight workers claim 32-row bands, one
+derivative direction or one tile's homogeneity map. A stage uses bands only
+where `XTransStageSplit.h` finds that no row reads another row's write from
+the same stage. Every phase of the X-Trans layout passes that check. LibRaw's
+arithmetic, the tile order, buffer memory and `FSC_XTRANS_WORKERS=1` serial
+oracle are unchanged.
+
+Alternating release exports of three X-Trans scans as C-41 JPEGs reduced the
+demosaic medians from 1.13–1.15 s to 0.76–0.77 s and the complete measured
+exports by 12.5–13.5%. Every JPEG matched its same-scan baseline. Stage
+digests and TIFFs from four scans matched the frozen baseline or recorded
+reference. The recorded-reference scan also matched the one-worker oracle. Camera-scan preview decodes at
+the 4000px inspect bound took 29–30% less time, and full one-pass previews 15%
+less, with identical pixels. Peak physical footprint rose by at most 0.5 MiB.
+The [performance report](../performance/xtrans-stage-split-2026-12-06.md)
+owns the samples, preview decode timings, band-size trial and limits.
+
+On the working tree based on `e70b874`, the serialized release fast and RAW
+scopes passed 945 tests with four opt-in skips, and all four passed with their
+switches enabled. A new oracle checks the band split on all 36 X-Trans layout
+phases, and a new one-pass case compares the default decode with the serial
+oracle. All five frozen preferred looks reproduced their recorded settings
+and hashes. Color and UI scopes and the comparator were not rerun because
+every decoded stage digest is unchanged. Logs are in
+`dist/xtrans-stage-split-2026-12-06/`.
+
+### December 6, 2026 — CPU correction bands and proxy resizing
+
+CPU photographic, power-law and semantic display corrections now let up to
+eight workers claim smaller row bands in order. Each band runs through every
+stage without waiting for the others. Nearest-neighbour proxy resizing copies
+each output row from precomputed column offsets. Both preserve pixel arithmetic.
+
+Alternating release exports of three X-Trans scans as C-41 JPEGs reduced the
+correction-stage medians by 17.8–18.5% and the complete measured exports by
+7.3–7.5%. Every JPEG matched its same-source baseline and peak physical
+footprint stayed at about 670 MiB. The 2048px proxy resize fell from about
+7–8 ms to 2.5 ms, and CPU proxy correction took 19–26% less time with matching
+hashes. The [performance report](../performance/correction-bands-2026-12-06.md)
+owns the samples, workloads, rejected trial and limits.
+
+On the working tree based on `e70b874`, the serialized release fast, RAW,
+color and UI scopes passed 954 tests with four opt-in skips. All four passed
+in a separate run with their switches enabled. The release comparator passed
+4,334 GPU comparisons within 2/255 and 498 explicit CPU routes. All five frozen
+preferred looks reproduced their recorded settings and hashes from fresh RAW
+decodes. Logs and replayed preferences are in `dist/correction-bands-2026-12-06/`.
+
+### November 28, 2026 — RAW decode and slider performance
+
+Bounded RAW decode groups adjacent Bayer and X-Trans phases. The shared
+LibRaw copy exchanges red and blue in eight-pixel blocks on Apple Silicon.
+An editing transaction logs its final correction snapshot and continues to
+submit each changed sample to settings persistence.
+
+On the primary X-T5 scan, matched release copies of the full-sensor image
+fell from a median 39.7 to 18.2 ms. Bounded draft and inspect decodes also
+took less time in the measured cohort. Swift RGB16 pixels, native decode
+stage hashes, dimensions, and flags matched at all three bounds. Fit-style
+Exposure and Contrast setters took about half as long in the measured
+AppModel replay. The [performance report](../performance/decode-slider-2026-11-28.md)
+owns the run counts, compositor measurements, and limits.
+
+The serialized fast, RAW, color, and UI release scopes reported 944 tests
+with four opt-in skips and zero issues. All four passed in a separate run
+with their switches enabled. The release comparator passed 4,334 GPU
+comparisons within 2/255 and 498 explicit CPU routes. The sustained three-RAW
+preview test passed two loops with simulated app memory pressure and model
+release. The suite fingerprint, acceptance and parity logs are in
+`dist/decode-slider-2026-11-28/`.
 
 ### November 20, 2026 — standard-image decoding and RAW compatibility
 
